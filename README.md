@@ -128,9 +128,24 @@ work. Changing over is the dependency swap and search-and-replace above.
 people to [`jiff`](https://crates.io/crates/jiff). If you are starting something new, or need time
 zones or calendar arithmetic, take that advice.
 
-Moving to `jiff` can change which input is accepted. In our tests, `jiff` 1.1.0, deserializing its
-friendly duration format into a `std::time::Duration`, refused days, weeks, months and years, and
-units that were repeated or out of order. A config file containing `7d` stopped loading.
+Moving to `jiff` can change which input is accepted. As of jiff 1.1.0, deserializing into a
+`std::time::Duration` with `#[serde(with = "jiff::fmt::serde::unsigned_duration::required")]`
+rejects the following, all of which `awhile::serde` accepts:
+
+- days, weeks, months and years, such as `7d`, `1 day`, `2weeks`, `1 month`, `1M` and `1y`
+- a bare `0`
+- repeated units, such as `1h 1h`, and units out of order, such as `1m 1h`
+
+So a config file containing `7d` stops loading. Leaving out calendar units is deliberate in `jiff`,
+because the length of a day or a month can depend on the date, and `jiff::Span` parses them. The
+difference goes both ways: that helper accepts input that `awhile` rejects, such as `PT1H30M`,
+`01:30:00` and `2 hours, 30 minutes`.
+
+[`compat/`](compat/src/main.rs) runs each of these strings through both. It needs Rust 1.85:
+
+```bash
+cargo run --manifest-path compat/Cargo.toml
+```
 
 ## Installation
 

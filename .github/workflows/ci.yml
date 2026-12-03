@@ -117,6 +117,25 @@ jobs:
         env:
           AWHILE_CASES: "3000000"
 
+  # What the README says about jiff's serde helper, checked against the pinned version.
+  compat:
+    name: Comparison with jiff
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: compat
+      - run: cargo fmt --manifest-path compat/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path compat/Cargo.toml -- -D warnings
+      - run: cargo run --manifest-path compat/Cargo.toml
+
   miri:
     name: Miri
     runs-on: ubuntu-latest

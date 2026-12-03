@@ -3,9 +3,11 @@
 /fuzz/corpus/
 /fuzz/artifacts/
 /fuzz/Cargo.lock
+/compat/target/
 /.vscode
 **/*.rs.bk
 .DS_Store
 Thumbs.db
 .env
 Cargo.lock
+!/compat/Cargo.lock
