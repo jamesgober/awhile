@@ -98,6 +98,13 @@ fn same_kind(ours: awhile::TimestampError, theirs: humantime::TimestampError) ->
     )
 }
 
+/// Where humantime stops at 2038: 32-bit targets other than Windows and wasm.
+const STOPS_AT_2038: bool = cfg!(all(
+    target_pointer_width = "32",
+    not(target_os = "windows"),
+    not(all(target_arch = "wasm32", not(target_os = "emscripten")))
+));
+
 fn check_timestamp(input: &str) {
     let pairs = [
         (
@@ -112,6 +119,18 @@ fn check_timestamp(input: &str) {
     for (ours, theirs) in pairs {
         match (ours, theirs) {
             (Ok(a), Ok(b)) => assert_eq!(a, b, "{input:?}"),
+            // Difference: dates past 2038 are not cut off on 32-bit targets.
+            (Ok(time), Err(humantime::TimestampError::OutOfRange)) if STOPS_AT_2038 => {
+                let limit = Duration::from_secs(i32::MAX as u64);
+                assert!(
+                    time.duration_since(UNIX_EPOCH).unwrap() > limit,
+                    "{input:?}"
+                );
+            }
+            (
+                Err(awhile::TimestampError::InvalidFormat(_)),
+                Err(humantime::TimestampError::OutOfRange),
+            ) if STOPS_AT_2038 => assert!(has_loose_zone(input), "{input:?}"),
             (Err(a), Err(b)) => assert!(same_kind(a, b), "{input:?}: {a:?} vs {b:?}"),
             // Difference: a bad time zone is refused instead of read as UTC.
             (Err(awhile::TimestampError::InvalidFormat(_)), Ok(_)) => {

@@ -379,12 +379,18 @@ impl fmt::Display for FormattedDuration {
             (nanos % 1_000, "ns", false),
         ];
 
-        let mut separator = "";
+        // Separate writes are measurably faster than one with four arguments.
+        let mut started = false;
         for (value, unit, plural) in parts {
             if value > 0 {
-                let s = if plural && value > 1 { "s" } else { "" };
-                write!(f, "{separator}{value}{unit}{s}")?;
-                separator = " ";
+                if started {
+                    f.write_str(" ")?;
+                }
+                write!(f, "{value}{unit}")?;
+                if plural && value > 1 {
+                    f.write_str("s")?;
+                }
+                started = true;
             }
         }
         Ok(())
