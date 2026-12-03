@@ -17,8 +17,24 @@
     <a href="#license"><img src="https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg" alt="License"></a>
 </p>
 
+<p align="center">
+    <b>Human-readable durations and RFC 3339 timestamps for Rust</b>
+    <br>
+    <i>The humantime API, with no required dependencies</i>
+</p>
+
+<br>
+
 <p>
     <strong>awhile</strong> parses and formats durations such as <code>1h 30m</code> and RFC 3339 timestamps, with the function names and grammar of <a href="https://crates.io/crates/humantime"><code>humantime</code></a> and no required dependencies.
+</p>
+
+<p>
+    It is meant to replace <code>humantime</code> and <code>humantime-serde</code> without changing how your program reads its input. The few places where it behaves differently are listed below, and tests run both crates on the same input.
+</p>
+
+<p>
+    It covers duration parsing and formatting, UTC timestamps, <code>FromStr</code> and <code>Display</code> wrappers, and optional <code>serde</code> support. It builds on Rust 1.60 and newer.
 </p>
 
 ```rust
@@ -102,7 +118,7 @@ types, and `#[serde(with = "humantime_serde")]`, which becomes `#[serde(with = "
 - No `unsafe` and no required dependencies.
 - Optional `serde` support. Durations also work without `std` (`alloc` is needed).
 
-## Why awhile
+## Why Choose awhile?
 
 `awhile` is for projects that use `humantime`, want the same small API, and do not want migration
 work. Changing over is the dependency swap and search-and-replace above.
@@ -117,6 +133,8 @@ friendly duration format into a `std::time::Duration`, refused days, weeks, mont
 units that were repeated or out of order. A config file containing `7d` stopped loading.
 
 ## Installation
+
+Version 0.1.0 is not on crates.io yet. Once it is:
 
 ```toml
 [dependencies]
@@ -175,6 +193,7 @@ are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - [Performance](docs/PERFORMANCE.md)
 - [Changelog](CHANGELOG.md)
 - [Example](examples/basic.rs): `cargo run --example basic -- "1h 30m"`
+- [Benchmarks](benches/bench.rs): the same inputs through both crates
 
 ## Troubleshooting
 
@@ -195,9 +214,24 @@ are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Version Compatibility
 
-- **Rust**: 1.60 or newer (edition 2021). Without the `std` feature, 1.81 or newer.
+- **Rust**: 1.60 or newer. Without the `std` feature, 1.81 or newer.
+- **Edition**: 2021.
+- **Platforms**: Linux, macOS and Windows.
 - **API stability**: 0.x releases may change the API. Changes are listed in the changelog.
 - **Features**: `std` (default), `serde`, `mu`.
+
+### Development Setup
+
+```bash
+git clone https://github.com/jamesgober/awhile.git
+cd awhile
+cargo test --all-features
+cargo bench --bench bench
+cargo clippy --all-targets --all-features -- -D warnings
+```
+
+The current stable toolchain is enough for this. To build on 1.60, copy `ci/msrv.lock` to
+`Cargo.lock` first; the CI workflow shows the full steps.
 
 ## Contributing
 
@@ -209,11 +243,13 @@ above is a bug. Before sending a change, run `cargo fmt --all`,
     <h2>License</h2>
     <p><b>awhile</b> is dual-licensed under either of:</p>
     <ul>
-        <li><b>Apache License, Version 2.0</b>: see <a href="./LICENSE-APACHE">LICENSE-APACHE</a></li>
-        <li><b>MIT License</b>: see <a href="./LICENSE-MIT">LICENSE-MIT</a></li>
+        <li><b>Apache License, Version 2.0</b>: see <a href="./LICENSE-APACHE" title="Apache-2.0 License">LICENSE-APACHE</a> or <a href="http://www.apache.org/licenses/LICENSE-2.0" title="Apache-2.0 License" target="_blank">apache.org/licenses/LICENSE-2.0</a></li>
+        <li><b>MIT License</b>: see <a href="./LICENSE-MIT" title="MIT License">LICENSE-MIT</a> or <a href="https://opensource.org/licenses/MIT" title="MIT License" target="_blank">opensource.org/licenses/MIT</a></li>
     </ul>
     <p>at your option. The API and duration grammar follow <code>humantime</code>, by the humantime developers.</p>
+    <h3>Contribution</h3>
     <p>Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in <b>awhile</b> by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.</p>
+    <p>Unless required by applicable law or agreed to in writing, software distributed under the Licenses is distributed on an <b>"AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND</b>, either express or implied.</p>
 </div>
 
 <div align="center">
