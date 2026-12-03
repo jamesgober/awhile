@@ -15,6 +15,9 @@ yanked = "deny"
 ignore = [
     # humantime is a dev-dependency only: the tests compare against it.
     { id = "RUSTSEC-2026-0542", reason = "dev-dependency used to test compatibility" },
+    # atty comes with criterion 0.4, the benchmark harness that builds on Rust
+    # 1.60. Dev-dependency only.
+    { id = "RUSTSEC-2024-0375", reason = "benchmark-only dependency of criterion 0.4" },
 ]
 
 [licenses]

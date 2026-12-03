@@ -80,7 +80,7 @@ fn has_loose_zone(input: &str) -> bool {
     let mut at = 19;
     if b.get(at) == Some(&b'.') {
         at += 1;
-        while b.get(at).is_some_and(u8::is_ascii_digit) {
+        while matches!(b.get(at), Some(b'0'..=b'9')) {
             at += 1;
         }
     }
@@ -330,8 +330,9 @@ proptest! {
 
     #[test]
     fn test_format_rfc3339_matches_humantime(secs in 0u64..253_402_300_800, nanos in prop_oneof![Just(0u32), 0u32..1_000_000_000]) {
-        let Some(time) = UNIX_EPOCH.checked_add(Duration::new(secs, nanos)) else {
-            return Ok(());
+        let time = match UNIX_EPOCH.checked_add(Duration::new(secs, nanos)) {
+            Some(time) => time,
+            None => return Ok(()),
         };
         let pairs = [
             (awhile::format_rfc3339(time).to_string(), humantime::format_rfc3339(time).to_string()),
@@ -414,8 +415,9 @@ fn test_format_rfc3339_every_day_matches_humantime() {
     let (mut ours, mut theirs) = (String::new(), String::new());
     for day in (0..2_932_897u64).step_by(step) {
         let secs = day * 86_400 + day % 86_400;
-        let Some(time) = UNIX_EPOCH.checked_add(Duration::from_secs(secs)) else {
-            return;
+        let time = match UNIX_EPOCH.checked_add(Duration::from_secs(secs)) {
+            Some(time) => time,
+            None => return,
         };
         use std::fmt::Write;
         ours.clear();

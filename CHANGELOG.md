@@ -22,3 +22,4 @@ First version.
 - `Duration` and `Timestamp` wrappers, `DurationError` and `TimestampError`.
 - `serde` feature with the `awhile::serde` module, in place of `humantime-serde`.
 - `no_std` (with `alloc`) support for durations, and the `mu` feature.
+- Builds on Rust 1.60 and newer; 1.81 and newer without `std`.

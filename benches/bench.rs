@@ -1,9 +1,8 @@
 //! The same inputs through awhile and humantime.
 
-use std::hint::black_box;
 use std::time::{Duration, UNIX_EPOCH};
 
-use criterion::{Criterion, criterion_group, criterion_main};
+use criterion::{black_box, criterion_group, criterion_main, Criterion};
 
 fn bench(c: &mut Criterion) {
     let short = "1h 30m";

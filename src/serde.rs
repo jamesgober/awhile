@@ -34,7 +34,7 @@
 //! assert_eq!(*waits[1], Duration::from_secs(2));
 //! ```
 
-use ::serde::{Deserialize, Deserializer, Serialize, Serializer, de};
+use ::serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use core::fmt;
 use core::marker::PhantomData;
 use core::ops::{Deref, DerefMut};

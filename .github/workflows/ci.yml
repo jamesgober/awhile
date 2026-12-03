@@ -7,24 +7,27 @@ on:
     branches: [main]
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 env:
   CARGO_TERM_COLOR: always
-  RUSTFLAGS: "-D warnings"
 
 jobs:
-  test:
-    name: Test (${{ matrix.os }} / ${{ matrix.rust }})
+  stable:
+    name: Stable (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        rust: [stable, "1.85"]
+    env:
+      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ matrix.rust }}
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all -- --check
@@ -37,46 +40,116 @@ jobs:
       - run: cargo doc --no-deps --all-features
         env:
           RUSTDOCFLAGS: "-D warnings"
+      - run: cargo doc --no-deps --no-default-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
 
-  no-std:
-    runs-on: ubuntu-latest
+  # The minimum supported version, with the dependency versions pinned in
+  # ci/msrv.lock. Cargo 1.60 predates the sparse registry, so the current cargo
+  # downloads the sources and 1.60 builds them offline. `--no-default-features`
+  # needs 1.81 and is covered by the `no-std` job.
+  msrv:
+    name: MSRV 1.60 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    env:
+      RUSTFLAGS: "-D warnings"
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@master
         with:
+          toolchain: "1.60"
+          components: clippy, rustfmt
+      - name: Vendor the pinned dependencies
+        shell: bash
+        run: |
+          cp ci/msrv.lock Cargo.lock
+          mkdir -p .cargo target
+          cargo +stable vendor --locked --versioned-dirs target/vendor > .cargo/config.toml
+      - run: cargo +1.60 fmt --all -- --check
+      - run: cargo +1.60 clippy --offline --all-targets -- -D warnings
+      - run: cargo +1.60 clippy --offline --all-targets --all-features -- -D warnings
+      - run: cargo +1.60 test --offline
+      - run: cargo +1.60 test --offline --all-features
+      - run: cargo +1.60 doc --offline --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+  # Without `std` the floor is 1.81, where `core::error::Error` appeared.
+  no-std:
+    name: no_std (1.81)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      RUSTFLAGS: "-D warnings"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.81"
           targets: thumbv7em-none-eabihf
-      - run: cargo build --no-default-features --target thumbv7em-none-eabihf
-      - run: cargo build --no-default-features --features serde --target thumbv7em-none-eabihf
+          components: clippy
+      - run: cp ci/msrv.lock Cargo.lock
+      - run: cargo clippy --locked --all-targets --no-default-features -- -D warnings
+      - run: cargo test --locked --no-default-features
+      - run: cargo build --locked --lib --no-default-features --target thumbv7em-none-eabihf
+      - run: cargo build --locked --lib --no-default-features --features serde --target thumbv7em-none-eabihf
+
+  # Every generated input goes through awhile and humantime 2.4.0.
+  differential:
+    name: Differential vs humantime 2.4.0 (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release --all-features --test differential
+        env:
+          AWHILE_CASES: "3000000"
 
   miri:
+    name: Miri
     runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MIRIFLAGS: -Zmiri-disable-isolation
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@nightly
         with:
-          components: miri
+          components: miri, rust-src
       - run: cargo miri test --all-features --lib --tests
-        env:
-          MIRIFLAGS: -Zmiri-disable-isolation
+      # 32-bit, where humantime stops at 2038 and awhile does not.
       - run: cargo miri test --all-features --lib --tests --target i686-unknown-linux-gnu
-        env:
-          MIRIFLAGS: -Zmiri-disable-isolation
 
   fuzz:
+    name: Fuzz ${{ matrix.target }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     strategy:
+      fail-fast: false
       matrix:
         target: [duration, rfc3339, rfc3339_weak]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@nightly
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-fuzz
-      - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=120
+      - run: cargo install cargo-fuzz --locked
+      - run: cargo fuzz run ${{ matrix.target }} -- -max_total_time=60
 
   security:
+    name: Audit and deny
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable

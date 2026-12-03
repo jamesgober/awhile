@@ -44,6 +44,11 @@ pub enum Error {
     Empty,
 }
 
+#[cfg(feature = "std")]
+impl std::error::Error for Error {}
+
+// `core::error::Error` needs Rust 1.81, so only builds without `std` ask for it.
+#[cfg(not(feature = "std"))]
 impl core::error::Error for Error {}
 
 impl fmt::Display for Error {

@@ -1,8 +1,8 @@
 [package]
 name = "awhile"
 version = "0.1.0"
-edition = "2024"
-rust-version = "1.85"
+edition = "2021"
+rust-version = "1.60"
 license = "Apache-2.0 OR MIT"
 readme = "README.md"
 description = "Parse and format human-readable durations and RFC 3339 timestamps. Same grammar and function names as humantime."
@@ -12,7 +12,7 @@ homepage = "https://github.com/jamesgober/awhile"
 repository = "https://github.com/jamesgober/awhile"
 documentation = "https://docs.rs/awhile"
 authors = ["James Gober <me@jamesgober.com>"]
-exclude = ["/.github", "/fuzz", "/.editorconfig"]
+exclude = ["/.github", "/ci", "/fuzz", "/.editorconfig"]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -31,7 +31,7 @@ mu = []
 serde = { version = "1.0.185", optional = true, default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
-criterion = "0.5"
+criterion = { version = "0.4", default-features = false, features = ["cargo_bench_support"] }
 humantime = "=2.4.0"
 proptest = "1"
 serde = { version = "1", features = ["derive"] }

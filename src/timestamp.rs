@@ -230,7 +230,7 @@ impl Rfc3339Timestamp {
     /// Time since 1970, if it can be written with a four-digit year.
     fn since_epoch(&self) -> Option<Duration> {
         let since = self.0.duration_since(UNIX_EPOCH).ok()?;
-        (since.as_secs() < END_SECONDS).then_some(since)
+        Some(since).filter(|d| d.as_secs() < END_SECONDS)
     }
 
     #[cfg(feature = "serde")]
@@ -241,8 +241,9 @@ impl Rfc3339Timestamp {
 
 impl fmt::Display for Rfc3339Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Some(since) = self.since_epoch() else {
-            return f.write_str(OUT_OF_RANGE);
+        let since = match self.since_epoch() {
+            Some(since) => since,
+            None => return f.write_str(OUT_OF_RANGE),
         };
         let secs = since.as_secs();
         let nanos = since.subsec_nanos();

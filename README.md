@@ -13,7 +13,7 @@
     <a href="https://crates.io/crates/awhile" alt="Download"><img alt="Crates.io Downloads" src="https://img.shields.io/crates/d/awhile?color=%230099ff"></a>
     <a href="https://docs.rs/awhile"><img src="https://docs.rs/awhile/badge.svg" alt="Documentation"></a>
     <a href="https://github.com/jamesgober/awhile/actions"><img alt="GitHub CI" src="https://github.com/jamesgober/awhile/actions/workflows/ci.yml/badge.svg"></a>
-    <a href="https://github.com/rust-lang/rfcs/blob/master/text/2495-min-rust-version.md"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.85%2B-blue"></a>
+    <a href="https://github.com/rust-lang/rfcs/blob/master/text/2495-min-rust-version.md"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.60%2B-blue"></a>
     <a href="#license"><img src="https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg" alt="License"></a>
 </p>
 
@@ -92,7 +92,7 @@ types, and `#[serde(with = "humantime_serde")]`, which becomes `#[serde(with = "
 - If you enabled the `mu` feature of `humantime`, enable `mu` on `awhile`.
 - If your public API exposes `humantime` types, such as `humantime::DurationError`, changing them
   is a breaking change for your users.
-- `awhile` needs Rust 1.85. `humantime` 2.4 needs 1.60.
+- `awhile` needs Rust 1.60, the same as `humantime` 2.4. Without the `std` feature it needs 1.81.
 
 ## Features
 
@@ -104,13 +104,17 @@ types, and `#[serde(with = "humantime_serde")]`, which becomes `#[serde(with = "
 
 ## Why awhile
 
+`awhile` is for projects that use `humantime`, want the same small API, and do not want migration
+work. Changing over is the dependency swap and search-and-replace above.
+
 `humantime` was archived in 2026 and is listed as unmaintained
-([RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542)). Its README points to
-[`jiff`](https://crates.io/crates/jiff), which is a good choice for calendar work and for new
-projects. When reading into a `std::time::Duration`, `jiff` 1.1 refuses days, weeks, months and
-years, and refuses units that are repeated or out of order, so a config file containing `7d` stops
-loading. Use `awhile` when existing input has to keep working, or when durations and UTC timestamps
-are all you need.
+([RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542)). Its own README points
+people to [`jiff`](https://crates.io/crates/jiff). If you are starting something new, or need time
+zones or calendar arithmetic, take that advice.
+
+Moving to `jiff` can change which input is accepted. In our tests, `jiff` 1.1.0, deserializing its
+friendly duration format into a `std::time::Duration`, refused days, weeks, months and years, and
+units that were repeated or out of order. A config file containing `7d` stopped loading.
 
 ## Installation
 
@@ -121,7 +125,7 @@ awhile = "0.1"
 # or, with serde support
 awhile = { version = "0.1", features = ["serde"] }
 
-# or, durations only, without std
+# or, durations only, without std (needs Rust 1.81)
 awhile = { version = "0.1", default-features = false }
 ```
 
@@ -160,7 +164,8 @@ before 1.0.
 
 ## Performance
 
-Speed is not the reason to switch. Measurements against `humantime`, with the machine and command,
+Parity with `humantime`, not an improvement. In our benchmarks `awhile` was within 2 ns on every
+input and slightly behind on each. Speed is not a reason to switch. The numbers, machine and command
 are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Documentation & Resources
@@ -190,7 +195,7 @@ are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Version Compatibility
 
-- **Rust**: 1.85 or newer (edition 2024).
+- **Rust**: 1.60 or newer (edition 2021). Without the `std` feature, 1.81 or newer.
 - **API stability**: 0.x releases may change the API. Changes are listed in the changelog.
 - **Features**: `std` (default), `serde`, `mu`.
 
