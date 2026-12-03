@@ -1,0 +1,217 @@
+<h1 align="center">
+    <img width="99" alt="Rust logo" src="https://raw.githubusercontent.com/jamesgober/rust-collection/72baabd71f00e14aa9184efcb16fa3deddda3a0a/assets/rust-logo.svg">
+    <br>
+    <b>awhile</b>
+    <br>
+    <sub>
+        <sup>HUMAN-READABLE DURATIONS AND TIMESTAMPS</sup>
+    </sub>
+</h1>
+
+<p align="center">
+    <a href="https://crates.io/crates/awhile"><img src="https://img.shields.io/crates/v/awhile.svg" alt="Crates.io"></a>
+    <a href="https://crates.io/crates/awhile" alt="Download"><img alt="Crates.io Downloads" src="https://img.shields.io/crates/d/awhile?color=%230099ff"></a>
+    <a href="https://docs.rs/awhile"><img src="https://docs.rs/awhile/badge.svg" alt="Documentation"></a>
+    <a href="https://github.com/jamesgober/awhile/actions"><img alt="GitHub CI" src="https://github.com/jamesgober/awhile/actions/workflows/ci.yml/badge.svg"></a>
+    <a href="https://github.com/rust-lang/rfcs/blob/master/text/2495-min-rust-version.md"><img alt="MSRV" src="https://img.shields.io/badge/MSRV-1.85%2B-blue"></a>
+    <a href="#license"><img src="https://img.shields.io/badge/license-Apache--2.0%20OR%20MIT-blue.svg" alt="License"></a>
+</p>
+
+<p>
+    <strong>awhile</strong> parses and formats durations such as <code>1h 30m</code> and RFC 3339 timestamps, with the function names and grammar of <a href="https://crates.io/crates/humantime"><code>humantime</code></a> and no required dependencies.
+</p>
+
+```rust
+use std::time::Duration;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let timeout = awhile::parse_duration("2days 4h 15s")?;
+    assert_eq!(timeout, Duration::from_secs(2 * 86_400 + 4 * 3_600 + 15));
+    assert_eq!(awhile::format_duration(timeout).to_string(), "2days 4h 15s");
+    let at = awhile::parse_rfc3339("2018-02-14T00:28:07Z")?;
+    println!("{}", awhile::format_rfc3339_millis(at));
+    Ok(())
+}
+```
+
+## Compatibility with humantime
+
+The reference is `humantime` 2.4.0 and `humantime-serde` 1.1.1.
+
+For durations, `awhile` accepts the same strings and returns the same values, and formats every
+`Duration` to the same text. For timestamps, it returns the same value for every string it accepts
+and formats every time from 1970 through 9999 to the same text. Apart from number 6 below, it
+accepts nothing that `humantime` rejects. Differential property tests and fuzz targets run both
+crates on the same input to check this.
+
+The differences, all deliberate:
+
+| # | Case | humantime 2.4.0 | awhile |
+|---|---|---|---|
+| 1 | A time zone other than `Z` or `+00:00` after a fraction, such as `...07.5+05:30` | read as UTC | `InvalidFormat` error |
+| 2 | Extra text after `Z`, such as `...07Zjunk` | ignored | `InvalidFormat` error |
+| 3 | A duration whose nanoseconds carry past `u64::MAX` seconds, such as `18446744073709551615s 1000000000ns` | panics | `NumberOverflow` error |
+| 4 | Position in `NumberExpected` when whitespace comes first, as in `"  x"` | before the whitespace (0) | at the character (2) |
+| 5 | Displaying a time before 1970 or after 9999 | panics before 1970, formatting error after 9999 | writes `out-of-range`; serde returns an error |
+| 6 | Dates after 2038 on 32-bit non-Windows targets | `OutOfRange` | accepted up to 9999 where the platform can hold them |
+| 7 | `TimestampError` | unit variants | each variant carries a byte offset, and the message ends in ` at N` |
+| 8 | Serde error for a bad string | says what was expected | also says why |
+
+Kept as they are, because changing them would change what existing input means: whitespace inside a
+number is ignored (`1 000ms` is one second), and a fraction of an hour or longer must come out to
+whole seconds (`0.5d` is accepted, `0.0001h` is not).
+
+## Migrating from humantime
+
+**1. Change the dependencies.**
+
+```toml
+# before
+humantime = "2"
+humantime-serde = "1"
+
+# after; leave out the feature if you did not use humantime-serde
+awhile = { version = "0.1", features = ["serde"] }
+```
+
+**2. Replace the paths**, `humantime_serde` first. With `git` and GNU `sed`:
+
+```bash
+git grep -lE 'humantime(_serde)?' -- '*.rs' | xargs sed -i -e 's/\bhumantime_serde\b/awhile::serde/g' -e 's/\bhumantime::/awhile::/g'
+```
+
+That covers function calls, `use` lines, `humantime::Duration` and `Timestamp` as `clap` argument
+types, and `#[serde(with = "humantime_serde")]`, which becomes `#[serde(with = "awhile::serde")]`.
+
+**3. Check the rest by hand.**
+
+- Read the diff. A module of your own named `humantime` or `humantime_serde` is renamed too, and a
+  bare `use humantime;` is not matched.
+- A `match` on `TimestampError` needs `(_)` on each variant. `DurationError` matches as before.
+- `humantime_serde::re` has no equivalent.
+- If you enabled the `mu` feature of `humantime`, enable `mu` on `awhile`.
+- If your public API exposes `humantime` types, such as `humantime::DurationError`, changing them
+  is a breaking change for your users.
+- `awhile` needs Rust 1.85. `humantime` 2.4 needs 1.60.
+
+## Features
+
+- Parses and formats `std::time::Duration` and, in UTC, `std::time::SystemTime`.
+- `Duration` and `Timestamp` wrappers with `FromStr` and `Display`.
+- Errors name the problem and, in most cases, the byte offset.
+- No `unsafe` and no required dependencies.
+- Optional `serde` support. Durations also work without `std` (`alloc` is needed).
+
+## Why awhile
+
+`humantime` was archived in 2026 and is listed as unmaintained
+([RUSTSEC-2026-0542](https://rustsec.org/advisories/RUSTSEC-2026-0542)). Its README points to
+[`jiff`](https://crates.io/crates/jiff), which is a good choice for calendar work and for new
+projects. When reading into a `std::time::Duration`, `jiff` 1.1 refuses days, weeks, months and
+years, and refuses units that are repeated or out of order, so a config file containing `7d` stops
+loading. Use `awhile` when existing input has to keep working, or when durations and UTC timestamps
+are all you need.
+
+## Installation
+
+```toml
+[dependencies]
+awhile = "0.1"
+
+# or, with serde support
+awhile = { version = "0.1", features = ["serde"] }
+
+# or, durations only, without std
+awhile = { version = "0.1", default-features = false }
+```
+
+## Quick Start
+
+A command-line value and a config field:
+
+```rust
+use std::time::Duration;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Config {
+    #[serde(with = "awhile::serde")]
+    timeout: Duration,
+    #[serde(default, with = "awhile::serde")]
+    retry: Option<Duration>,
+}
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+// Anything that takes `FromStr`, such as a clap argument:
+let from_args: awhile::Duration = "1h 30m".parse()?;
+assert_eq!(from_args.as_secs(), 5400);
+
+let config: Config = serde_json::from_str(r#"{"timeout": "250ms"}"#)?;
+assert_eq!(config.timeout, Duration::from_millis(250));
+assert_eq!(config.retry, None);
+# Ok(())
+# }
+```
+
+## Status
+
+**Version 0.1.0**, not yet published. The `humantime` API is implemented. The API may still change
+before 1.0.
+
+## Performance
+
+Speed is not the reason to switch. Measurements against `humantime`, with the machine and command,
+are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+
+## Documentation & Resources
+
+- [Documentation index](docs/README.md)
+- [API reference](docs/API.md)
+- [Performance](docs/PERFORMANCE.md)
+- [Changelog](CHANGELOG.md)
+- [Example](examples/basic.rs): `cargo run --example basic -- "1h 30m"`
+
+## Troubleshooting
+
+<details>
+  <summary><b>A timestamp with an offset such as <code>+02:00</code> is rejected</b></summary>
+  <p>Only UTC is supported, as in humantime. Convert it first, or use a calendar library such as jiff.</p>
+</details>
+
+<details>
+  <summary><b><code>1M</code> and <code>1m</code> give very different values</b></summary>
+  <p>Units are case sensitive. <code>M</code> is a month of 30.44 days, <code>m</code> is a minute.</p>
+</details>
+
+<details>
+  <summary><b>A missing <code>Option</code> field fails to deserialize</b></summary>
+  <p>With <code>#[serde(with = ...)]</code>, serde also needs <code>#[serde(default)]</code> for a key that may be absent.</p>
+</details>
+
+## Version Compatibility
+
+- **Rust**: 1.85 or newer (edition 2024).
+- **API stability**: 0.x releases may change the API. Changes are listed in the changelog.
+- **Features**: `std` (default), `serde`, `mu`.
+
+## Contributing
+
+Bug reports and pull requests are welcome. A difference from `humantime` that is not in the table
+above is a bug. Before sending a change, run `cargo fmt --all`,
+`cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features`.
+
+<div id="license">
+    <h2>License</h2>
+    <p><b>awhile</b> is dual-licensed under either of:</p>
+    <ul>
+        <li><b>Apache License, Version 2.0</b>: see <a href="./LICENSE-APACHE">LICENSE-APACHE</a></li>
+        <li><b>MIT License</b>: see <a href="./LICENSE-MIT">LICENSE-MIT</a></li>
+    </ul>
+    <p>at your option. The API and duration grammar follow <code>humantime</code>, by the humantime developers.</p>
+    <p>Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in <b>awhile</b> by you, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.</p>
+</div>
+
+<div align="center">
+  <h2></h2>
+  <sup>COPYRIGHT <small>&copy;</small> 2026 <strong>JAMES GOBER.</strong></sup>
+</div>

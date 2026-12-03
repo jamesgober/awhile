@@ -1,0 +1,11 @@
+/target/
+/fuzz/target/
+/fuzz/corpus/
+/fuzz/artifacts/
+/fuzz/Cargo.lock
+/.vscode
+**/*.rs.bk
+.DS_Store
+Thumbs.db
+.env
+Cargo.lock

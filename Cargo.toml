@@ -1,0 +1,62 @@
+[package]
+name = "awhile"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0 OR MIT"
+readme = "README.md"
+description = "Parse and format human-readable durations and RFC 3339 timestamps. Same grammar and function names as humantime."
+keywords = ["duration", "time", "humantime", "rfc3339", "serde"]
+categories = ["date-and-time", "parser-implementations", "no-std"]
+homepage = "https://github.com/jamesgober/awhile"
+repository = "https://github.com/jamesgober/awhile"
+documentation = "https://docs.rs/awhile"
+authors = ["James Gober <me@jamesgober.com>"]
+exclude = ["/.github", "/fuzz", "/.editorconfig"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[features]
+default = ["std"]
+# Timestamps (`std::time::SystemTime`). Without it the crate is `no_std` + `alloc`.
+std = ["serde?/std"]
+# The `awhile::serde` module.
+serde = ["dep:serde"]
+# Format microseconds as `µs` instead of `us`, like humantime's feature of the same name.
+mu = []
+
+[dependencies]
+serde = { version = "1.0.185", optional = true, default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+criterion = "0.5"
+humantime = "=2.4.0"
+proptest = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[[bench]]
+name = "bench"
+harness = false
+required-features = ["std"]
+
+[[test]]
+name = "differential"
+required-features = ["std"]
+
+[[test]]
+name = "serde"
+required-features = ["serde", "std"]
+
+[[example]]
+name = "basic"
+required-features = ["std"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

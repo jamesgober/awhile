@@ -1,0 +1,36 @@
+[package]
+name = "awhile-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+awhile = { path = ".." }
+humantime = "=2.4.0"
+
+[[bin]]
+name = "duration"
+path = "fuzz_targets/duration.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfc3339"
+path = "fuzz_targets/rfc3339.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rfc3339_weak"
+path = "fuzz_targets/rfc3339_weak.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]
