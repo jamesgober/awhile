@@ -11,7 +11,7 @@
 
 ## [Unreleased]
 
-## [0.1.0] - Unreleased
+## [0.1.0] - 2026-12-03
 
 First version.
 
@@ -23,3 +23,6 @@ First version.
 - `serde` feature with the `awhile::serde` module, in place of `humantime-serde`.
 - `no_std` (with `alloc`) support for durations, and the `mu` feature.
 - Builds on Rust 1.60 and newer; 1.81 and newer without `std`.
+
+[Unreleased]: https://github.com/jamesgober/awhile/compare/v0.1.0...HEAD
+[0.1.0]: https://github.com/jamesgober/awhile/releases/tag/v0.1.0

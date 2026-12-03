@@ -149,8 +149,6 @@ cargo run --manifest-path compat/Cargo.toml
 
 ## Installation
 
-Version 0.1.0 is not on crates.io yet. Once it is:
-
 ```toml
 [dependencies]
 awhile = "0.1"
@@ -192,7 +190,7 @@ assert_eq!(config.retry, None);
 
 ## Status
 
-**Version 0.1.0**, not yet published. The `humantime` API is implemented. The API may still change
+**Version 0.1.0** is the first release. The `humantime` API is implemented. The API may still change
 before 1.0.
 
 ## Performance
