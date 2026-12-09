@@ -109,18 +109,21 @@ fn test_times_read_and_write_as_humantime_serde_does() {
             (ours, theirs) => {
                 // The documented differences: a zone other than Z or +00:00, and
                 // anything after the zone, are errors here and silently UTC there.
-                assert!(
-                    ours.is_err() && theirs.is_ok(),
-                    "{input:?}: ours ok={} theirs ok={}",
-                    ours.is_ok(),
-                    theirs.is_ok()
-                );
-                // And on 32-bit targets humantime stops at the year 2038.
-                let narrow = cfg!(target_pointer_width = "32") && input.starts_with("9999");
-                assert!(
-                    input.contains("+05:30") || input.contains("junk") || narrow,
-                    "{input:?}"
-                );
+                if input.contains("+05:30") || input.contains("junk") {
+                    assert!(ours.is_err() && theirs.is_ok(), "{input:?}");
+                } else {
+                    // On 32-bit targets humantime stops at the year 2038, and
+                    // awhile reads the time.
+                    assert!(
+                        cfg!(target_pointer_width = "32")
+                            && input.starts_with("9999")
+                            && ours.is_ok()
+                            && theirs.is_err(),
+                        "{input:?}: ours ok={} theirs ok={}",
+                        ours.is_ok(),
+                        theirs.is_ok()
+                    );
+                }
             }
         }
     }
