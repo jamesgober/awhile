@@ -52,6 +52,10 @@ required-features = ["serde", "std"]
 name = "basic"
 required-features = ["std"]
 
+[[example]]
+name = "extended"
+required-features = ["std"]
+
 [profile.release]
 opt-level = 3
 lto = "fat"

@@ -265,7 +265,10 @@ since 0.1.0 is that `TimestampError` is `#[non_exhaustive]`.
 
 ## Performance
 
-@@PERF@@
+Parity with `humantime`, not an improvement. The functions at the crate root ran within about 2 ns
+of `humantime` on every input, and at the same speed as 0.1.0. Speed is not a reason to switch. The
+new `duration` and `timestamp` functions cost more, since they read more forms. The numbers, the
+machine and the command to rerun them are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 
 ## Documentation & Resources
 
@@ -277,6 +280,7 @@ since 0.1.0 is that `TimestampError` is `#[non_exhaustive]`.
 - [Security](docs/SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Example](examples/basic.rs): `cargo run --example basic -- "1h 30m"`
+- [Example](examples/extended.rs): `cargo run --example extended -- "PT1H30M"`
 - [Benchmarks](perf/benches/perf.rs): this version, 0.1.0 and `humantime` on the same inputs
 
 ## Troubleshooting

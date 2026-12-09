@@ -498,7 +498,10 @@ fn test_very_long_input_is_handled_without_panic() {
     }
     // A million spans add up without overflow.
     let ones = "1s ".repeat(n / 3);
-    assert_eq!(duration::parse(&ones), Ok(Duration::from_secs((n / 3) as u64)));
+    assert_eq!(
+        duration::parse(&ones),
+        Ok(Duration::from_secs((n / 3) as u64))
+    );
     let stamps = [
         format!("2018-02-14T00:28:07.{}Z", "9".repeat(n)),
         format!("2018-02-14T00:28:07{}", "Z".repeat(n)),

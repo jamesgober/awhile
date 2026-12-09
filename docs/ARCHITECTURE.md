@@ -44,7 +44,7 @@ A number is a whole part in a `u64` and an exact fraction `num/den` in `u128`, w
 
 `Clock` and `Iso` use the same columns, with one extra column for the fraction of a second when `smallest` is shorter than a second.
 
-`format_duration` at the root is a separate, shorter path, because it has one job and the benchmarks hold it to `humantime`'s speed.
+`format_duration` at the root is a separate, shorter path, because it has one job.
 
 ## Timestamps
 
