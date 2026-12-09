@@ -115,8 +115,10 @@ fn test_times_read_and_write_as_humantime_serde_does() {
                     ours.is_ok(),
                     theirs.is_ok()
                 );
+                // And on 32-bit targets humantime stops at the year 2038.
+                let narrow = cfg!(target_pointer_width = "32") && input.starts_with("9999");
                 assert!(
-                    input.contains("+05:30") || input.contains("junk"),
+                    input.contains("+05:30") || input.contains("junk") || narrow,
                     "{input:?}"
                 );
             }
