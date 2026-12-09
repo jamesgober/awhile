@@ -1,77 +1,103 @@
-//! UTC timestamps in RFC 3339 form, such as `2018-02-14T00:28:07Z`.
+//! RFC 3339 timestamps with real offsets and dates before 1970.
+//!
+//! The functions at the crate root ([`parse_rfc3339`](crate::parse_rfc3339),
+//! [`format_rfc3339`](crate::format_rfc3339)) keep humantime's behaviour exactly,
+//! which is UTC only and 1970 to 9999. This module follows RFC 3339 itself:
+//!
+//! * the offset is read and applied, so `2018-02-14T05:58:07+05:30` is the same
+//!   instant as `2018-02-14T00:28:07Z`;
+//! * `t`, `z` and a space instead of `T` are accepted;
+//! * years are 0000 to 9999, so dates before 1970 work (where the platform's
+//!   [`SystemTime`] can hold them);
+//! * the zone is required, and nothing may follow it;
+//! * a leap second is accepted only where the RFC allows one.
+//!
+//! ```
+//! use std::time::{Duration, UNIX_EPOCH};
+//! use awhile::timestamp::{self, Format, Offset};
+//!
+//! let at = timestamp::parse("2018-02-14T05:58:07+05:30").unwrap();
+//! assert_eq!(at, UNIX_EPOCH + Duration::from_secs(1_518_568_087));
+//!
+//! let ist = Offset::from_minutes(330).unwrap();
+//! let text = Format::new().offset(ist).display(at).unwrap();
+//! assert_eq!(text.to_string(), "2018-02-14T05:58:07+05:30");
+//!
+//! let old = timestamp::parse("1969-07-20T20:17:40Z").unwrap();
+//! assert_eq!(Format::new().display(old).unwrap().to_string(), "1969-07-20T20:17:40Z");
+//! ```
 
 use core::fmt;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// 10000-01-01T00:00:00Z, the first instant with a five-digit year.
-const END_SECONDS: u64 = 253_402_300_800;
-/// Days from 0000-03-01 to 1970-01-01.
-const EPOCH_DAYS: u64 = 719_468;
-/// Days in the 400-year Gregorian cycle.
-const ERA_DAYS: u64 = 146_097;
-/// Written by [`Rfc3339Timestamp`] for a time it cannot represent.
-const OUT_OF_RANGE: &str = "out-of-range";
+use crate::TimestampError as Error;
 
-/// Why a timestamp string was rejected.
+/// 0000-01-01T00:00:00Z as seconds from the epoch.
+const MIN_SECONDS: i64 = -62_167_219_200;
+/// 10000-01-01T00:00:00Z as seconds from the epoch, the first time not written.
+const END_SECONDS: i64 = 253_402_300_800;
+const DAY: i64 = 86_400;
+
+/// A fixed offset from UTC, in minutes. East of UTC is positive.
 ///
-/// The variant names match `humantime::TimestampError`. Each one also carries
-/// the byte offset in the input where the problem is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Error {
-    /// A field is outside its range, for example month 13 or a year before
-    /// 1970. The offset is the start of the field.
-    OutOfRange(usize),
-    /// A digit was expected at this offset.
-    InvalidDigit(usize),
-    /// The shape is wrong: too short, a missing separator, or a time zone other
-    /// than `Z` or `+00:00`.
-    InvalidFormat(usize),
+/// RFC 3339 writes it as `+05:30`, `-08:00` or `Z`. The offset is less than a
+/// day, and a whole number of minutes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub struct Offset(i16);
+
+impl Offset {
+    /// UTC, written `Z`.
+    pub const UTC: Offset = Offset(0);
+
+    /// An offset of `minutes` east of UTC, or `None` if it is a day or more.
+    ///
+    /// ```
+    /// use awhile::timestamp::Offset;
+    ///
+    /// assert_eq!(Offset::from_minutes(-480).unwrap().minutes(), -480);
+    /// assert!(Offset::from_minutes(1440).is_none());
+    /// ```
+    pub const fn from_minutes(minutes: i16) -> Option<Offset> {
+        if minutes > -1440 && minutes < 1440 {
+            Some(Offset(minutes))
+        } else {
+            None
+        }
+    }
+
+    /// Minutes east of UTC.
+    pub const fn minutes(self) -> i16 {
+        self.0
+    }
 }
 
-impl std::error::Error for Error {}
-
-impl fmt::Display for Error {
+impl fmt::Display for Offset {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let (what, offset) = match self {
-            Error::OutOfRange(at) => ("numeric component is out of range", at),
-            Error::InvalidDigit(at) => ("bad character where digit is expected", at),
-            Error::InvalidFormat(at) => ("timestamp format is invalid", at),
-        };
-        write!(f, "{what} at {offset}")
+        if self.0 == 0 {
+            return f.write_str("Z");
+        }
+        let sign = if self.0 < 0 { '-' } else { '+' };
+        let minutes = self.0.unsigned_abs();
+        write!(f, "{sign}{:02}:{:02}", minutes / 60, minutes % 60)
     }
 }
 
-fn digit(b: &[u8], at: usize) -> Result<u64, Error> {
-    match b.get(at) {
-        Some(c @ b'0'..=b'9') => Ok(u64::from(c - b'0')),
-        _ => Err(Error::InvalidDigit(at)),
-    }
-}
-
-fn two_digits(b: &[u8], at: usize) -> Result<u64, Error> {
-    Ok(digit(b, at)? * 10 + digit(b, at + 1)?)
-}
-
-fn is_leap_year(year: u64) -> bool {
-    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-}
-
-/// Days from 1970-01-01 to the given date, which must not be earlier.
-fn days_from_civil(year: u64, month: u64, day: u64) -> u64 {
+/// Days from 1970-01-01 to the given date. Years before 1970 give negative days.
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     // Count years from March, so the leap day is the last day of the year.
     let year = if month <= 2 { year - 1 } else { year };
-    let era = year / 400;
-    let year_of_era = year % 400;
+    let era = year.div_euclid(400);
+    let year_of_era = year.rem_euclid(400);
     let day_of_year = (153 * ((month + 9) % 12) + 2) / 5 + day - 1;
     let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
-    era * ERA_DAYS + day_of_era - EPOCH_DAYS
+    era * 146_097 + day_of_era - 719_468
 }
 
 /// The inverse of [`days_from_civil`]: `(year, month, day)`.
-fn civil_from_days(days: u64) -> (u64, u64, u64) {
-    let days = days + EPOCH_DAYS;
-    let era = days / ERA_DAYS;
-    let doe = days % ERA_DAYS;
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let doe = days.rem_euclid(146_097);
     let year_of_era = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
     let day_of_year = doe - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
     let shifted_month = (5 * day_of_year + 2) / 153;
@@ -81,65 +107,85 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
     } else {
         shifted_month - 9
     };
-    let year = era * 400 + year_of_era + u64::from(month <= 2);
+    let year = era * 400 + year_of_era + i64::from(month <= 2);
     (year, month, day)
 }
 
-/// Parses an RFC 3339 timestamp in UTC, such as `2018-02-14T00:28:07.133Z`.
+fn digit(b: &[u8], at: usize) -> Result<i64, Error> {
+    match b.get(at) {
+        Some(c @ b'0'..=b'9') => Ok(i64::from(c - b'0')),
+        _ => Err(Error::InvalidDigit(at)),
+    }
+}
+
+fn two_digits(b: &[u8], at: usize) -> Result<i64, Error> {
+    Ok(digit(b, at)? * 10 + digit(b, at + 1)?)
+}
+
+fn is_leap_year(year: i64) -> bool {
+    year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
+}
+
+/// The time `secs` seconds and `nanos` nanoseconds from the epoch.
+fn system_time(secs: i64, nanos: u32) -> Option<SystemTime> {
+    if secs >= 0 {
+        UNIX_EPOCH.checked_add(Duration::new(secs as u64, nanos))
+    } else {
+        UNIX_EPOCH
+            .checked_sub(Duration::from_secs(secs.unsigned_abs()))?
+            .checked_add(Duration::from_nanos(u64::from(nanos)))
+    }
+}
+
+/// Reads an RFC 3339 timestamp and returns the instant.
 ///
-/// The date and time are separated by `T`, and the string ends in `Z` or
-/// `+00:00`. Any number of fraction digits is accepted; digits past nanoseconds
-/// are dropped. A leap second (`:60`) is read as `:59`. Other time zones are not
-/// supported.
+/// The offset is applied. Use [`parse_with_offset`] to also get the offset
+/// that was written.
 ///
 /// # Errors
 ///
-/// Returns [`TimestampError`](crate::TimestampError) for any other input, and
-/// for dates before 1970 or after the year 9999.
+/// [`TimestampError`](crate::TimestampError), with the byte offset of the
+/// problem. A date outside 0000 to 9999 (in UTC) or one the platform's
+/// [`SystemTime`] cannot hold is [`OutOfRange`](crate::TimestampError::OutOfRange).
 ///
 /// ```
 /// use std::time::{Duration, UNIX_EPOCH};
 ///
-/// let at = awhile::parse_rfc3339("2018-02-14T00:28:07Z").unwrap();
-/// assert_eq!(at, UNIX_EPOCH + Duration::from_secs(1_518_568_087));
-/// assert!(awhile::parse_rfc3339("2018-02-14 00:28:07").is_err());
+/// let utc = awhile::timestamp::parse("2018-02-14T00:28:07Z").unwrap();
+/// let ist = awhile::timestamp::parse("2018-02-14t05:58:07.000+05:30").unwrap();
+/// assert_eq!(utc, ist);
+/// assert_eq!(utc, UNIX_EPOCH + Duration::from_secs(1_518_568_087));
+///
+/// // The zone is required.
+/// assert!(awhile::timestamp::parse("2018-02-14T00:28:07").is_err());
 /// ```
-pub fn parse_rfc3339(s: &str) -> Result<SystemTime, Error> {
-    let b = s.as_bytes();
-    if b.len() < "2018-02-14T00:28:07Z".len() {
-        return Err(Error::InvalidFormat(b.len()));
-    }
-    if b[10] != b'T' {
-        return Err(Error::InvalidFormat(10));
-    }
-    if !s.ends_with('Z') && !s.ends_with("+00:00") {
-        return Err(Error::InvalidFormat(b.len()));
-    }
-    parse_rfc3339_weak(s)
+pub fn parse(s: &str) -> Result<SystemTime, Error> {
+    parse_with_offset(s).map(|(time, _)| time)
 }
 
-/// Parses a looser form meant for people to type: `2018-02-14 00:28:07`.
+/// Like [`parse`], and also returns the offset the text was written with.
 ///
-/// Accepts everything [`parse_rfc3339`] does, and also a space instead of `T`
-/// and a missing time zone. The time is always read as UTC.
+/// `Z` and `-00:00` (UTC, local offset unknown) both give [`Offset::UTC`].
+///
+/// ```
+/// use awhile::timestamp::{self, Offset};
+///
+/// let (_, offset) = timestamp::parse_with_offset("2018-02-14T05:58:07+05:30").unwrap();
+/// assert_eq!(offset, Offset::from_minutes(330).unwrap());
+/// ```
 ///
 /// # Errors
 ///
-/// As for [`parse_rfc3339`].
-///
-/// ```
-/// let weak = awhile::parse_rfc3339_weak("2018-02-14 00:28:07").unwrap();
-/// assert_eq!(weak, awhile::parse_rfc3339("2018-02-14T00:28:07Z").unwrap());
-/// ```
-pub fn parse_rfc3339_weak(s: &str) -> Result<SystemTime, Error> {
+/// As for [`parse`].
+pub fn parse_with_offset(s: &str) -> Result<(SystemTime, Offset), Error> {
     let b = s.as_bytes();
-    if b.len() < "2018-02-14T00:28:07".len() {
+    if b.len() < "2018-02-14T00:28:07Z".len() {
         return Err(Error::InvalidFormat(b.len()));
     }
     for (at, ok) in [
         (4, b[4] == b'-'),
         (7, b[7] == b'-'),
-        (10, b[10] == b'T' || b[10] == b' '),
+        (10, matches!(b[10], b'T' | b't' | b' ')),
         (13, b[13] == b':'),
         (16, b[16] == b':'),
     ] {
@@ -155,7 +201,6 @@ pub fn parse_rfc3339_weak(s: &str) -> Result<SystemTime, Error> {
     let second = two_digits(b, 17)?;
 
     for (at, ok) in [
-        (0, year >= 1970),
         (11, hour <= 23),
         (14, minute <= 59),
         (17, second <= 60),
@@ -175,82 +220,183 @@ pub fn parse_rfc3339_weak(s: &str) -> Result<SystemTime, Error> {
         return Err(Error::OutOfRange(8));
     }
 
-    let mut nanos = 0;
-    let mut zone = 19;
-    if b.get(zone) == Some(&b'.') {
-        zone += 1;
+    let mut nanos = 0u32;
+    let mut at = 19;
+    if b[at] == b'.' {
+        at += 1;
+        let digits = at;
         let mut scale = 100_000_000;
-        while let Some(c @ b'0'..=b'9') = b.get(zone) {
+        while let Some(c @ b'0'..=b'9') = b.get(at) {
+            // Digits past nanoseconds are dropped.
             nanos += scale * u32::from(c - b'0');
             scale /= 10;
-            zone += 1;
+            at += 1;
+        }
+        if at == digits {
+            return Err(Error::InvalidDigit(at));
         }
     }
-    match &b[zone..] {
-        b"" | b"Z" | b"+00:00" => {}
-        // Directly after the seconds, anything else is a bad time zone.
-        _ if zone == 19 => return Err(Error::InvalidFormat(zone)),
-        // A six-byte offset such as `+05:30`.
-        rest @ [b'+', ..] if rest.len() == 6 => return Err(Error::InvalidFormat(zone)),
-        _ => return Err(Error::InvalidDigit(zone)),
-    }
 
-    let second = second.min(59);
-    let seconds = days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second;
-    // Only fails where `SystemTime` is too narrow for the date.
-    UNIX_EPOCH
-        .checked_add(Duration::new(seconds, nanos))
-        .ok_or(Error::OutOfRange(0))
+    let offset = match &b[at..] {
+        b"Z" | b"z" => Offset::UTC,
+        [sign @ (b'+' | b'-'), rest @ ..] if rest.len() == 5 => {
+            let (hh, mm) = (two_digits(b, at + 1)?, two_digits(b, at + 4)?);
+            if b[at + 3] != b':' {
+                return Err(Error::InvalidFormat(at + 3));
+            }
+            if hh > 23 {
+                return Err(Error::OutOfRange(at + 1));
+            }
+            if mm > 59 {
+                return Err(Error::OutOfRange(at + 4));
+            }
+            let minutes = (hh * 60 + mm) as i16;
+            Offset(if *sign == b'-' { -minutes } else { minutes })
+        }
+        _ => return Err(Error::InvalidFormat(at)),
+    };
+
+    let local =
+        days_from_civil(year, month, day) * DAY + hour * 3_600 + minute * 60 + second.min(59);
+    let utc = local - i64::from(offset.0) * 60;
+    if second == 60 {
+        // A leap second is the last second of a UTC day, at the end of June or December.
+        let (_, m, d) = civil_from_days(utc.div_euclid(DAY));
+        if utc.rem_euclid(DAY) != DAY - 1 || (m, d) != (6, 30) && (m, d) != (12, 31) {
+            return Err(Error::OutOfRange(17));
+        }
+    }
+    if !(MIN_SECONDS..END_SECONDS).contains(&utc) {
+        return Err(Error::OutOfRange(0));
+    }
+    let time = system_time(utc, nanos).ok_or(Error::OutOfRange(0))?;
+    Ok((time, offset))
 }
 
-#[derive(Debug, Clone, Copy)]
-enum Precision {
+/// How many fraction digits to write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Precision {
+    /// Nothing when the fraction is zero, otherwise all nine digits. What
+    /// [`format_rfc3339`](crate::format_rfc3339) writes.
     Smart,
+    /// No fraction.
     Seconds,
+    /// Three digits.
     Millis,
+    /// Six digits.
     Micros,
+    /// Nine digits.
     Nanos,
 }
 
-/// A [`SystemTime`] ready to be displayed. Made by [`format_rfc3339`] and its
-/// siblings.
+/// Writes timestamps. Made with [`Format::new`] and adjusted with its methods.
 ///
-/// RFC 3339 output here covers 1970-01-01 to the end of the year 9999. A time
-/// outside that range displays as `out-of-range`, which neither parser accepts.
-/// Displaying never panics.
-#[derive(Debug, Clone)]
-pub struct Rfc3339Timestamp(SystemTime, Precision);
+/// By default it writes UTC with [`Precision::Smart`], the same text as
+/// [`format_rfc3339`](crate::format_rfc3339).
+///
+/// ```
+/// use std::time::{Duration, UNIX_EPOCH};
+/// use awhile::timestamp::{Format, Offset, Precision};
+///
+/// let at = UNIX_EPOCH + Duration::new(1_518_568_087, 133_000_000);
+/// let format = Format::new().precision(Precision::Millis).offset(Offset::from_minutes(-480).unwrap());
+/// assert_eq!(format.display(at).unwrap().to_string(), "2018-02-13T16:28:07.133-08:00");
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Format {
+    precision: Precision,
+    offset: Offset,
+}
 
-impl Rfc3339Timestamp {
-    /// The time being formatted.
-    pub fn get_ref(&self) -> &SystemTime {
-        &self.0
-    }
-
-    /// Time since 1970, if it can be written with a four-digit year.
-    fn since_epoch(&self) -> Option<Duration> {
-        let since = self.0.duration_since(UNIX_EPOCH).ok()?;
-        Some(since).filter(|d| d.as_secs() < END_SECONDS)
-    }
-
-    #[cfg(feature = "serde")]
-    pub(crate) fn is_representable(&self) -> bool {
-        self.since_epoch().is_some()
+impl Default for Format {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
-impl fmt::Display for Rfc3339Timestamp {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let since = match self.since_epoch() {
-            Some(since) => since,
-            None => return f.write_str(OUT_OF_RANGE),
-        };
-        let secs = since.as_secs();
-        let nanos = since.subsec_nanos();
-        let (year, month, day) = civil_from_days(secs / 86_400);
+impl Format {
+    /// UTC, [`Precision::Smart`].
+    pub const fn new() -> Self {
+        Format {
+            precision: Precision::Smart,
+            offset: Offset::UTC,
+        }
+    }
 
-        let mut buf = *b"0000-00-00T00:00:00.000000000Z";
-        let mut put = |end: usize, width: usize, mut value: u64| {
+    /// Sets the fraction digits to write.
+    #[must_use]
+    pub const fn precision(mut self, precision: Precision) -> Self {
+        self.precision = precision;
+        self
+    }
+
+    /// Writes the time as seen from this offset.
+    #[must_use]
+    pub const fn offset(mut self, offset: Offset) -> Self {
+        self.offset = offset;
+        self
+    }
+
+    /// Prepares `time` for display.
+    ///
+    /// # Errors
+    ///
+    /// [`OutOfRange`](crate::TimestampError::OutOfRange) if the date, as seen
+    /// from the offset, is not in 0000 to 9999. Nothing is ever written for a
+    /// time that cannot be written.
+    ///
+    /// ```
+    /// use std::time::{Duration, UNIX_EPOCH};
+    /// use awhile::timestamp::Format;
+    ///
+    /// let far = UNIX_EPOCH + Duration::from_secs(300_000_000_000);
+    /// assert!(Format::new().display(far).is_err());
+    /// ```
+    pub fn display(self, time: SystemTime) -> Result<Formatted, Error> {
+        let range = Error::OutOfRange(0);
+        let (secs, nanos) = match time.duration_since(UNIX_EPOCH) {
+            Ok(after) => (
+                i64::try_from(after.as_secs()).map_err(|_| range)?,
+                after.subsec_nanos(),
+            ),
+            Err(error) => {
+                let before = error.duration();
+                let secs = -i64::try_from(before.as_secs()).map_err(|_| range)?;
+                match before.subsec_nanos() {
+                    0 => (secs, 0),
+                    n => (secs - 1, 1_000_000_000 - n),
+                }
+            }
+        };
+        let local = secs
+            .checked_add(i64::from(self.offset.0) * 60)
+            .filter(|local| (MIN_SECONDS..END_SECONDS).contains(local))
+            .ok_or(range)?;
+        Ok(Formatted {
+            local,
+            nanos,
+            format: self,
+        })
+    }
+}
+
+/// A time ready to be displayed. Made by [`Format::display`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Formatted {
+    /// Seconds from the epoch to the local date and time, as if it were UTC.
+    local: i64,
+    nanos: u32,
+    format: Format,
+}
+
+impl fmt::Display for Formatted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (year, month, day) = civil_from_days(self.local.div_euclid(DAY));
+        let time = self.local.rem_euclid(DAY);
+
+        let mut buf = [b'0'; 35];
+        let mut put = |end: usize, width: usize, mut value: i64| {
             for slot in buf[end - width..end].iter_mut().rev() {
                 *slot = b'0' + (value % 10) as u8;
                 value /= 10;
@@ -259,145 +405,317 @@ impl fmt::Display for Rfc3339Timestamp {
         put(4, 4, year);
         put(7, 2, month);
         put(10, 2, day);
-        put(13, 2, secs / 3_600 % 24);
-        put(16, 2, secs / 60 % 60);
-        put(19, 2, secs % 60);
+        put(13, 2, time / 3_600);
+        put(16, 2, time / 60 % 60);
+        put(19, 2, time % 60);
+        buf[4] = b'-';
+        buf[7] = b'-';
+        buf[10] = b'T';
+        buf[13] = b':';
+        buf[16] = b':';
 
-        let digits = match self.1 {
+        let digits = match self.format.precision {
             Precision::Seconds => 0,
-            Precision::Smart if nanos == 0 => 0,
+            Precision::Smart if self.nanos == 0 => 0,
             Precision::Millis => 3,
             Precision::Micros => 6,
             Precision::Smart | Precision::Nanos => 9,
         };
-        let end = if digits == 0 {
-            19
+        let mut end = 19;
+        if digits > 0 {
+            buf[19] = b'.';
+            let mut value = u64::from(self.nanos) / 10u64.pow(9 - digits as u32);
+            for slot in buf[20..20 + digits].iter_mut().rev() {
+                *slot = b'0' + (value % 10) as u8;
+                value /= 10;
+            }
+            end = 20 + digits;
+        }
+        let minutes = self.format.offset.0;
+        if minutes == 0 {
+            buf[end] = b'Z';
+            end += 1;
         } else {
-            put(
-                20 + digits,
-                digits,
-                u64::from(nanos) / 10u64.pow(9 - digits as u32),
-            );
-            20 + digits
-        };
-        buf[end] = b'Z';
-
+            let magnitude = minutes.unsigned_abs();
+            buf[end] = if minutes < 0 { b'-' } else { b'+' };
+            buf[end + 1] = b'0' + (magnitude / 600) as u8;
+            buf[end + 2] = b'0' + (magnitude / 60 % 10) as u8;
+            buf[end + 3] = b':';
+            buf[end + 4] = b'0' + (magnitude % 60 / 10) as u8;
+            buf[end + 5] = b'0' + (magnitude % 10) as u8;
+            end += 6;
+        }
         // Every byte written above is ASCII.
-        f.write_str(core::str::from_utf8(&buf[..=end]).map_err(|_| fmt::Error)?)
+        f.write_str(core::str::from_utf8(&buf[..end]).map_err(|_| fmt::Error)?)
     }
-}
-
-/// Formats a time as `2018-02-14T00:28:07Z`, in UTC.
-///
-/// Fraction digits are written only when they are not zero, and then all nine.
-///
-/// ```
-/// use std::time::{Duration, UNIX_EPOCH};
-///
-/// let at = UNIX_EPOCH + Duration::from_secs(1_518_568_087);
-/// assert_eq!(awhile::format_rfc3339(at).to_string(), "2018-02-14T00:28:07Z");
-/// ```
-pub fn format_rfc3339(system_time: SystemTime) -> Rfc3339Timestamp {
-    Rfc3339Timestamp(system_time, Precision::Smart)
-}
-
-/// Like [`format_rfc3339`], never with a fraction.
-///
-/// ```
-/// let at = std::time::UNIX_EPOCH;
-/// assert_eq!(awhile::format_rfc3339_seconds(at).to_string(), "1970-01-01T00:00:00Z");
-/// ```
-pub fn format_rfc3339_seconds(system_time: SystemTime) -> Rfc3339Timestamp {
-    Rfc3339Timestamp(system_time, Precision::Seconds)
-}
-
-/// Like [`format_rfc3339`], always with three fraction digits.
-///
-/// ```
-/// let at = std::time::UNIX_EPOCH;
-/// assert_eq!(awhile::format_rfc3339_millis(at).to_string(), "1970-01-01T00:00:00.000Z");
-/// ```
-pub fn format_rfc3339_millis(system_time: SystemTime) -> Rfc3339Timestamp {
-    Rfc3339Timestamp(system_time, Precision::Millis)
-}
-
-/// Like [`format_rfc3339`], always with six fraction digits.
-///
-/// ```
-/// let at = std::time::UNIX_EPOCH;
-/// assert_eq!(awhile::format_rfc3339_micros(at).to_string(), "1970-01-01T00:00:00.000000Z");
-/// ```
-pub fn format_rfc3339_micros(system_time: SystemTime) -> Rfc3339Timestamp {
-    Rfc3339Timestamp(system_time, Precision::Micros)
-}
-
-/// Like [`format_rfc3339`], always with nine fraction digits.
-///
-/// ```
-/// let at = std::time::UNIX_EPOCH;
-/// assert_eq!(awhile::format_rfc3339_nanos(at).to_string(), "1970-01-01T00:00:00.000000000Z");
-/// ```
-pub fn format_rfc3339_nanos(system_time: SystemTime) -> Rfc3339Timestamp {
-    Rfc3339Timestamp(system_time, Precision::Nanos)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use alloc::string::ToString;
 
-    #[test]
-    fn test_civil_from_days_inverts_days_from_civil_for_every_day() {
-        let last = END_SECONDS / 86_400;
-        // Miri is slow; a prime step still reaches every month and leap rule.
-        let step = if cfg!(miri) { 997 } else { 1 };
-        for days in (0..last).step_by(step) {
-            let (year, month, day) = civil_from_days(days);
-            assert_eq!(days_from_civil(year, month, day), days);
-        }
-        assert_eq!(civil_from_days(0), (1970, 1, 1));
-        assert_eq!(civil_from_days(last - 1), (9999, 12, 31));
+    fn at(secs: i64) -> SystemTime {
+        system_time(secs, 0).unwrap()
+    }
+
+    /// Windows cannot hold a time before 1601, so the earliest dates are not
+    /// available everywhere.
+    fn reaches_year_zero() -> bool {
+        system_time(MIN_SECONDS, 0).is_some()
+    }
+
+    fn show(secs: i64) -> alloc::string::String {
+        Format::new().display(at(secs)).unwrap().to_string()
     }
 
     #[test]
-    fn test_parse_rfc3339_errors_point_at_the_problem() {
-        let weak = parse_rfc3339_weak;
-        assert_eq!(weak(""), Err(Error::InvalidFormat(0)));
-        assert_eq!(weak("2018/02-14T00:28:07Z"), Err(Error::InvalidFormat(4)));
-        assert_eq!(weak("2018-0x-14T00:28:07Z"), Err(Error::InvalidDigit(6)));
-        assert_eq!(weak("2018-13-14T00:28:07Z"), Err(Error::OutOfRange(5)));
-        assert_eq!(weak("2018-02-29T00:28:07Z"), Err(Error::OutOfRange(8)));
-        assert_eq!(weak("1969-12-31T23:59:59Z"), Err(Error::OutOfRange(0)));
-        assert_eq!(weak("2018-02-14T24:00:00Z"), Err(Error::OutOfRange(11)));
+    fn test_civil_from_days_inverts_days_from_civil_for_every_day() {
+        let first = MIN_SECONDS / DAY;
+        let last = END_SECONDS / DAY;
+        // Miri is slow; a prime step still reaches every month and leap rule.
+        let step = if cfg!(miri) { 997 } else { 1 };
+        for days in (first..last).step_by(step) {
+            let (year, month, day) = civil_from_days(days);
+            assert_eq!(days_from_civil(year, month, day), days);
+        }
+        assert_eq!(civil_from_days(first), (0, 1, 1));
+        assert_eq!(civil_from_days(last - 1), (9999, 12, 31));
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(-1), (1969, 12, 31));
+    }
+
+    #[test]
+    fn test_days_from_civil_agrees_with_the_root_functions() {
+        // The root functions are an independent implementation for 1970 to 9999.
+        let mut secs = 0;
+        while secs < END_SECONDS {
+            let text = crate::format_rfc3339_seconds(at(secs)).to_string();
+            assert_eq!(show(secs), text);
+            assert_eq!(parse(&text), Ok(at(secs)));
+            secs += if cfg!(miri) {
+                86_400 * 997 + 7
+            } else {
+                86_400 * 7 + 3_661
+            };
+        }
+    }
+
+    #[test]
+    fn test_parse_offsets_are_applied() {
+        let utc = parse("2018-02-14T00:28:07Z").unwrap();
+        for text in [
+            "2018-02-14T05:58:07+05:30",
+            "2018-02-13T16:28:07-08:00",
+            "2018-02-14T00:28:07+00:00",
+            "2018-02-14T00:28:07-00:00",
+            "2018-02-14t00:28:07z",
+            "2018-02-14 00:28:07Z",
+            "2018-02-14T23:58:07+23:30",
+            "2018-02-13T00:29:07-23:59",
+        ] {
+            assert_eq!(parse(text), Ok(utc), "{text}");
+        }
         assert_eq!(
-            weak("2018-02-14T00:28:07.1x2Z"),
-            Err(Error::InvalidDigit(21))
+            parse_with_offset("2018-02-14T05:58:07+05:30").unwrap().1,
+            Offset(330)
+        );
+        assert_eq!(
+            parse_with_offset("2018-02-14T00:28:07-00:00").unwrap().1,
+            Offset::UTC
         );
     }
 
     #[test]
-    fn test_parse_rfc3339_weak_bad_zone_is_rejected() {
-        // humantime 2.4.0 accepts each of these and reads it as UTC.
-        for input in [
-            "2018-02-14T00:28:07Zjunk",
-            "2018-02-14T00:28:07Z+0:0",
-            "2018-02-14T00:28:07.5+05:30",
-            "2018-02-14 00:28:07.5+xxxxx",
-        ] {
-            assert!(
-                matches!(parse_rfc3339_weak(input), Err(Error::InvalidFormat(_))),
-                "{input}"
-            );
-        }
-        assert!(parse_rfc3339("2018-02-14T00:28:07.5+05:30Z").is_err());
+    fn test_parse_fractions_keep_nine_digits_and_drop_the_rest() {
+        let base = at(1_518_568_087);
+        assert_eq!(
+            parse("2018-02-14T00:28:07.5Z"),
+            Ok(base + Duration::from_millis(500))
+        );
+        assert_eq!(
+            parse("2018-02-14T00:28:07.123456789Z"),
+            Ok(base + Duration::from_nanos(123_456_789))
+        );
+        assert_eq!(
+            parse("2018-02-14T00:28:07.1234567899999Z"),
+            Ok(base + Duration::from_nanos(123_456_789))
+        );
+        assert!(parse("2018-02-14T00:28:07.Z").is_err());
     }
 
     #[test]
-    fn test_format_rfc3339_unrepresentable_time_does_not_panic() {
-        let before = UNIX_EPOCH.checked_sub(Duration::from_secs(1));
-        let after = UNIX_EPOCH.checked_add(Duration::from_secs(END_SECONDS));
-        for time in [before, after].into_iter().flatten() {
-            assert_eq!(format_rfc3339(time).to_string(), OUT_OF_RANGE);
+    fn test_parse_before_1970_and_the_edges_of_the_range() {
+        assert_eq!(parse("1969-12-31T23:59:59Z"), Ok(at(-1)));
+        assert_eq!(
+            parse("1969-12-31T23:59:59.5Z"),
+            Ok(at(-1) + Duration::from_millis(500))
+        );
+        assert_eq!(parse("9999-12-31T23:59:59Z"), Ok(at(END_SECONDS - 1)));
+        assert_eq!(
+            parse("9999-12-31T23:59:59-00:01"),
+            Err(Error::OutOfRange(0))
+        );
+        assert_eq!(parse("1900-02-29T00:00:00Z"), Err(Error::OutOfRange(8)));
+        assert_eq!(parse("1700-02-28T00:00:00Z"), Ok(at(-8_515_324_800)));
+        if reaches_year_zero() {
+            assert_eq!(parse("0000-01-01T00:00:00Z"), Ok(at(MIN_SECONDS)));
+            assert_eq!(
+                parse("0000-02-29T00:00:00Z"),
+                Ok(at(MIN_SECONDS + 59 * DAY))
+            );
+            assert_eq!(parse("0001-01-01T00:00:00Z"), Ok(at(-62_135_596_800)));
+        } else {
+            assert_eq!(parse("0000-01-01T00:00:00Z"), Err(Error::OutOfRange(0)));
         }
-        assert!(parse_rfc3339_weak(OUT_OF_RANGE).is_err());
+        // Before the range, whatever the platform.
+        assert_eq!(
+            parse("0000-01-01T00:00:00+00:01"),
+            Err(Error::OutOfRange(0))
+        );
+    }
+
+    #[test]
+    fn test_parse_leap_second_only_where_the_rfc_allows() {
+        let end_of_june = parse("2016-06-30T23:59:59Z").unwrap();
+        assert_eq!(parse("2016-06-30T23:59:60Z"), Ok(end_of_june));
+        assert_eq!(parse("2016-12-31T23:59:60Z"), parse("2016-12-31T23:59:59Z"));
+        // The same instant written with an offset.
+        assert_eq!(parse("2016-07-01T05:29:60+05:30"), Ok(end_of_june));
+        for bad in [
+            "2016-06-30T23:58:60Z",
+            "2016-06-30T22:59:60Z",
+            "2016-07-01T00:00:60Z",
+            "2016-05-31T23:59:60Z",
+            "2016-06-30T23:59:60+01:00",
+        ] {
+            assert_eq!(parse(bad), Err(Error::OutOfRange(17)), "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_parse_errors_point_at_the_problem() {
+        assert_eq!(parse(""), Err(Error::InvalidFormat(0)));
+        assert_eq!(parse("2018-02-14T00:28:07"), Err(Error::InvalidFormat(19)));
+        assert_eq!(parse("2018/02-14T00:28:07Z"), Err(Error::InvalidFormat(4)));
+        assert_eq!(parse("2018-02-14X00:28:07Z"), Err(Error::InvalidFormat(10)));
+        assert_eq!(parse("2018-0x-14T00:28:07Z"), Err(Error::InvalidDigit(6)));
+        assert_eq!(parse("2018-13-14T00:28:07Z"), Err(Error::OutOfRange(5)));
+        assert_eq!(parse("2018-02-14T24:00:00Z"), Err(Error::OutOfRange(11)));
+        assert_eq!(
+            parse("2018-02-14T00:28:07+24:00"),
+            Err(Error::OutOfRange(20))
+        );
+        assert_eq!(
+            parse("2018-02-14T00:28:07+00:60"),
+            Err(Error::OutOfRange(23))
+        );
+        for bad in [
+            "2018-02-14T00:28:07Zjunk",
+            "2018-02-14T00:28:07ZZ",
+            "2018-02-14T00:28:07+0530",
+            "2018-02-14T00:28:07+05",
+            "2018-02-14T00:28:07+05:30Z",
+            "2018-02-14T00:28:07 +05:30",
+            "2018-02-14T00:28:07+05-30",
+            "2018-02-14T00:28:07+5:30",
+            "2018-02-14T00:28:07.5",
+            "2018-02-14T00:28:07−05:30",
+            "２０１８-02-14T00:28:07Z",
+        ] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn test_format_before_1970_and_with_offsets() {
+        assert_eq!(show(-1), "1969-12-31T23:59:59Z");
+        if reaches_year_zero() {
+            assert_eq!(show(MIN_SECONDS), "0000-01-01T00:00:00Z");
+        }
+        assert_eq!(show(END_SECONDS - 1), "9999-12-31T23:59:59Z");
+        let half = at(-1) + Duration::from_millis(500);
+        assert_eq!(
+            Format::new().display(half).unwrap().to_string(),
+            "1969-12-31T23:59:59.500000000Z"
+        );
+        let format = Format::new()
+            .offset(Offset(-330))
+            .precision(Precision::Millis);
+        assert_eq!(
+            format.display(half).unwrap().to_string(),
+            "1969-12-31T18:29:59.500-05:30"
+        );
+        assert_eq!(
+            Format::new()
+                .offset(Offset(1))
+                .display(at(0))
+                .unwrap()
+                .to_string(),
+            "1970-01-01T00:01:00+00:01"
+        );
+        assert_eq!(
+            Format::new()
+                .offset(Offset(-1))
+                .display(at(0))
+                .unwrap()
+                .to_string(),
+            "1969-12-31T23:59:00-00:01"
+        );
+    }
+
+    #[test]
+    fn test_format_out_of_range_is_an_error_not_text() {
+        assert_eq!(
+            Format::new().display(at(END_SECONDS)),
+            Err(Error::OutOfRange(0))
+        );
+        if let Some(before) = system_time(MIN_SECONDS - 1, 0) {
+            assert_eq!(Format::new().display(before), Err(Error::OutOfRange(0)));
+        }
+        // The offset moves the date across the edge.
+        let last = at(END_SECONDS - 1);
+        assert!(Format::new().offset(Offset(1)).display(last).is_err());
+        assert!(Format::new().offset(Offset(-1)).display(last).is_ok());
+        if let Some(first) = system_time(MIN_SECONDS, 0) {
+            assert!(Format::new().offset(Offset(-1)).display(first).is_err());
+            assert!(Format::new().offset(Offset(1)).display(first).is_ok());
+        }
+    }
+
+    #[test]
+    fn test_format_parses_back_for_every_offset_and_precision() {
+        let time = at(1_518_568_087) + Duration::from_nanos(123_456_789);
+        for minutes in (-1439..1440).step_by(if cfg!(miri) { 211 } else { 7 }) {
+            for precision in [
+                Precision::Smart,
+                Precision::Seconds,
+                Precision::Millis,
+                Precision::Micros,
+                Precision::Nanos,
+            ] {
+                let format = Format::new().offset(Offset(minutes)).precision(precision);
+                let text = format.display(time).unwrap().to_string();
+                let (back, offset) = parse_with_offset(&text).unwrap();
+                assert_eq!(offset, Offset(minutes), "{text}");
+                let lost = match precision {
+                    Precision::Seconds => Duration::from_nanos(123_456_789),
+                    Precision::Millis => Duration::from_nanos(456_789),
+                    Precision::Micros => Duration::from_nanos(789),
+                    _ => Duration::ZERO,
+                };
+                assert_eq!(back + lost, time, "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_offset_display_and_limits() {
+        assert_eq!(Offset::UTC.to_string(), "Z");
+        assert_eq!(Offset(330).to_string(), "+05:30");
+        assert_eq!(Offset(-1439).to_string(), "-23:59");
+        assert_eq!(Offset::from_minutes(1439), Some(Offset(1439)));
+        assert_eq!(Offset::from_minutes(-1440), None);
+        assert_eq!(Offset::default(), Offset::UTC);
     }
 }

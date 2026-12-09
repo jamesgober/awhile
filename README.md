@@ -34,7 +34,7 @@
 </p>
 
 <p>
-    It covers duration parsing and formatting, UTC timestamps, <code>FromStr</code> and <code>Display</code> wrappers, and optional <code>serde</code> support. It builds on Rust 1.60 and newer.
+    For new code there is more. The <code>duration</code> and <code>timestamp</code> modules read ISO 8601 (<code>PT1H30M</code>), clock time (<code>1:30:00</code>), <code>1 hour and 30 minutes</code>, real UTC offsets and dates before 1970, and write only as much as you ask for: the two largest units, rounded to the minute, as ISO 8601. It builds on Rust 1.60 and newer.
 </p>
 
 ```rust
@@ -70,12 +70,13 @@ The differences, all deliberate:
 | 4 | Position in `NumberExpected` when whitespace comes first, as in `"  x"` | before the whitespace (0) | at the character (2) |
 | 5 | Displaying a time before 1970 or after 9999 | panics before 1970, formatting error after 9999 | writes `out-of-range`; serde returns an error |
 | 6 | Dates after 2038 on 32-bit non-Windows targets | `OutOfRange` | accepted up to 9999 where the platform can hold them |
-| 7 | `TimestampError` | unit variants | each variant carries a byte offset, and the message ends in ` at N` |
+| 7 | `TimestampError` | unit variants | each variant carries a byte offset, the message ends in ` at N`, and the enum is `#[non_exhaustive]` |
 | 8 | Serde error for a bad string | says what was expected | also says why |
 
-Kept as they are, because changing them would change what existing input means: whitespace inside a
-number is ignored (`1 000ms` is one second), and a fraction of an hour or longer must come out to
-whole seconds (`0.5d` is accepted, `0.0001h` is not).
+Kept as they are in the functions at the crate root, because changing them would change what
+existing input means: whitespace inside a number is ignored (`1 000ms` is one second), and a
+fraction of an hour or longer must come out to whole seconds (`0.5d` is accepted, `0.0001h` is
+not). `awhile::duration::parse` is stricter about both. See [Beyond humantime](#beyond-humantime).
 
 ## Migrating from humantime
 
@@ -87,7 +88,7 @@ humantime = "2"
 humantime-serde = "1"
 
 # after; leave out the feature if you did not use humantime-serde
-awhile = { version = "0.1", features = ["serde"] }
+awhile = { version = "0.9", features = ["serde"] }
 ```
 
 **2. Replace the paths**, `humantime_serde` first. With `git` and GNU `sed`:
@@ -103,19 +104,84 @@ types, and `#[serde(with = "humantime_serde")]`, which becomes `#[serde(with = "
 
 - Read the diff. A module of your own named `humantime` or `humantime_serde` is renamed too, and a
   bare `use humantime;` is not matched.
-- A `match` on `TimestampError` needs `(_)` on each variant. `DurationError` matches as before.
+- A `match` on `TimestampError` needs `(_)` on each variant and a catch-all arm. `DurationError`
+  matches as before.
 - `humantime_serde::re` has no equivalent.
 - If you enabled the `mu` feature of `humantime`, enable `mu` on `awhile`.
 - If your public API exposes `humantime` types, such as `humantime::DurationError`, changing them
   is a breaking change for your users.
 - `awhile` needs Rust 1.60, the same as `humantime` 2.4. Without the `std` feature it needs 1.81.
 
+## Beyond humantime
+
+The functions at the crate root do what `humantime` does. The `awhile::duration` and
+`awhile::timestamp` modules are for new code, and each name in them is separate from the root
+functions, so nothing above changes.
+
+```rust
+use std::time::{Duration, UNIX_EPOCH};
+use awhile::duration::{self, Format, Round, Style, Unit};
+use awhile::timestamp::{self, Offset};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+// Reads more forms, and is strict about the sloppy ones.
+assert_eq!(duration::parse("PT1H30M")?, Duration::from_secs(5400));
+assert_eq!(duration::parse("1:30:00")?, Duration::from_secs(5400));
+assert_eq!(duration::parse("1 hour and 30 minutes")?, Duration::from_secs(5400));
+assert_eq!(duration::parse("0.0001h")?, Duration::from_millis(360));
+assert!(duration::parse("1 2h").is_err());
+
+// Writes what you ask for.
+let took = Duration::new(5_025, 600_000_000);
+assert_eq!(Format::new().max_units(2).display(took).to_string(), "1h 23m");
+let to_minute = Format::new().smallest(Unit::Minute).round(Round::Nearest);
+assert_eq!(to_minute.display(took).to_string(), "1h 24m");
+assert_eq!(Format::new().style(Style::Iso).display(took).to_string(), "PT1H23M45.6S");
+
+// Reads and applies offsets, and handles dates before 1970.
+let at = timestamp::parse("2018-02-14T05:58:07+05:30")?;
+assert_eq!(at, UNIX_EPOCH + Duration::from_secs(1_518_568_087));
+let ist = Offset::from_minutes(330).unwrap();
+let text = timestamp::Format::new().offset(ist).display(at)?;
+assert_eq!(text.to_string(), "2018-02-14T05:58:07+05:30");
+# Ok(())
+# }
+```
+
+What `duration::parse` reads and `Format` writes is in the [API reference](docs/API.md#awhileduration).
+It reads everything `parse_duration` reads, except that it refuses a space inside a number.
+
+### What it does not do
+
+Each of these was asked for somewhere, and left out on purpose.
+
+- **Time zones by name, local time, daylight saving.** That needs a time zone database or an
+  operating system call. Offsets are fixed numbers, and you give them. Use `jiff` for the rest.
+- **Negative durations and `ago`.** A `std::time::Duration` cannot be negative, and a signed type of
+  its own would be a second thing to learn. A sign is an error.
+- **Units that ignore case.** `M` is a month of 30.44 days and `m` is a minute, so a lower case `M`
+  would be a silent mistake of sixty times.
+- **Unit names in other languages, and a decimal comma.** That needs locale data. A comma separates
+  spans (`1h, 30m`), except in ISO 8601, where the standard allows it as a decimal mark.
+- **`infinity` and `never`.** Keep that in your own type, as an `Option<Duration>`.
+- **Decimal output such as `1.5h`.** Use `max_units` and `round`, which say how rough the answer is.
+- **Weeks in the default output.** `humantime` does not write them, and the text has to read back.
+  `largest(Unit::Week)` writes them when you ask.
+- **A bare `90` read as seconds by default.** It is an error unless you choose the unit with
+  `Parser::bare_unit`, because the unit is a guess that is easy to get wrong.
+- **Numeric seconds in serde, sequences and maps in one call.** `serde_with` reads numbers.
+  `Vec<Serde<Duration>>` handles a list.
+- **`clap`, `schemars` and `chrono` integrations.** Each would be a dependency with its own minimum
+  Rust version. `awhile::Duration` already works where `FromStr` is wanted.
+
 ## Features
 
-- Parses and formats `std::time::Duration` and, in UTC, `std::time::SystemTime`.
-- `Duration` and `Timestamp` wrappers with `FromStr` and `Display`.
+- Parses and formats `std::time::Duration` and `std::time::SystemTime`, with the `humantime` text or
+  with more forms and more control.
+- `Duration` and `Timestamp` wrappers with `FromStr` and `Display`, and with `serde`, `Serialize` and
+  `Deserialize`.
 - Errors name the problem and, in most cases, the byte offset.
-- No `unsafe` and no required dependencies.
+- No `unsafe`, no required dependencies, and no panic on any input.
 - Optional `serde` support. Durations also work without `std` (`alloc` is needed).
 
 ## Why Choose awhile?
@@ -151,13 +217,13 @@ cargo run --manifest-path compat/Cargo.toml
 
 ```toml
 [dependencies]
-awhile = "0.1"
+awhile = "0.9"
 
 # or, with serde support
-awhile = { version = "0.1", features = ["serde"] }
+awhile = { version = "0.9", features = ["serde"] }
 
 # or, durations only, without std (needs Rust 1.81)
-awhile = { version = "0.1", default-features = false }
+awhile = { version = "0.9", default-features = false }
 ```
 
 ## Quick Start
@@ -188,31 +254,51 @@ assert_eq!(config.retry, None);
 # }
 ```
 
+A config field that should also read `PT30S` and `2018-02-14T05:58:07+05:30` uses
+`awhile::serde::extended` in the same way.
+
 ## Status
 
-**Version 0.1.0** is the first release. The `humantime` API is implemented. The API may still change
-before 1.0.
+**Version 0.9.0** is the last step before 1.0. The `humantime` API is complete and the new modules
+are in. I expect the API to be what 1.0 is, unless testing shows a problem. The one breaking change
+since 0.1.0 is that `TimestampError` is `#[non_exhaustive]`.
 
 ## Performance
 
-Parity with `humantime`, not an improvement. In our benchmarks `awhile` was within 2 ns on every
-input and slightly behind on each. Speed is not a reason to switch. The numbers, machine and command
-are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
+@@PERF@@
 
 ## Documentation & Resources
 
 - [Documentation index](docs/README.md)
 - [API reference](docs/API.md)
+- [Architecture](docs/ARCHITECTURE.md)
+- [Platform notes](docs/PLATFORM-NOTES.md)
 - [Performance](docs/PERFORMANCE.md)
+- [Security](docs/SECURITY.md)
 - [Changelog](CHANGELOG.md)
 - [Example](examples/basic.rs): `cargo run --example basic -- "1h 30m"`
-- [Benchmarks](benches/bench.rs): the same inputs through both crates
+- [Benchmarks](perf/benches/perf.rs): this version, 0.1.0 and `humantime` on the same inputs
 
 ## Troubleshooting
 
 <details>
   <summary><b>A timestamp with an offset such as <code>+02:00</code> is rejected</b></summary>
-  <p>Only UTC is supported, as in humantime. Convert it first, or use a calendar library such as jiff.</p>
+  <p><code>parse_rfc3339</code> reads only UTC, as in humantime. Use <code>awhile::timestamp::parse</code>, which applies the offset.</p>
+</details>
+
+<details>
+  <summary><b><code>0.0001h</code> or <code>PT1H</code> is rejected</b></summary>
+  <p>The root <code>parse_duration</code> reads what humantime reads. Use <code>awhile::duration::parse</code>.</p>
+</details>
+
+<details>
+  <summary><b><code>"90"</code> is rejected, a unit is needed</b></summary>
+  <p>Say what the number is: <code>Parser::new().bare_unit(Unit::Second)</code>. Without a unit the number could be anything.</p>
+</details>
+
+<details>
+  <summary><b>Parsing a date before 1970 fails on Windows</b></summary>
+  <p>A <code>SystemTime</code> on Windows starts in 1601. See the <a href="docs/PLATFORM-NOTES.md">platform notes</a>.</p>
 </details>
 
 <details>
@@ -232,6 +318,7 @@ are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 - **Platforms**: Linux, macOS and Windows.
 - **API stability**: 0.x releases may change the API. Changes are listed in the changelog.
 - **Features**: `std` (default), `serde`, `mu`.
+- **Semver**: the `duration` and `timestamp` modules follow the same version as the rest. Output of the root functions is `humantime`'s text and does not change.
 
 ### Development Setup
 
@@ -239,7 +326,7 @@ are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
 git clone https://github.com/jamesgober/awhile.git
 cd awhile
 cargo test --all-features
-cargo bench --bench bench
+cargo bench --manifest-path perf/Cargo.toml
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
@@ -249,7 +336,7 @@ The current stable toolchain is enough for this. To build on 1.60, copy `ci/msrv
 ## Contributing
 
 Bug reports and pull requests are welcome. A difference from `humantime` that is not in the table
-above is a bug. Before sending a change, run `cargo fmt --all`,
+above is a bug in the root functions. Before sending a change, run `cargo fmt --all`,
 `cargo clippy --all-targets --all-features -- -D warnings` and `cargo test --all-features`.
 
 <div id="license">

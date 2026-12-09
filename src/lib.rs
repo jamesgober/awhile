@@ -33,20 +33,22 @@
 
 extern crate alloc;
 
-mod duration;
+mod compat;
+pub mod duration;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
 #[cfg(feature = "std")]
-mod timestamp;
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub mod timestamp;
 mod wrapper;
 
-pub use crate::duration::{
+pub use crate::compat::duration::{
     format_duration, parse_duration, Error as DurationError, FormattedDuration,
 };
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
-pub use crate::timestamp::{
+pub use crate::compat::timestamp::{
     format_rfc3339, format_rfc3339_micros, format_rfc3339_millis, format_rfc3339_nanos,
     format_rfc3339_seconds, parse_rfc3339, parse_rfc3339_weak, Error as TimestampError,
     Rfc3339Timestamp,
