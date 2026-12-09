@@ -33,4 +33,25 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "full_duration"
+path = "fuzz_targets/full_duration.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "full_timestamp"
+path = "fuzz_targets/full_timestamp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "full_format"
+path = "fuzz_targets/full_format.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

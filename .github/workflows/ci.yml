@@ -158,7 +158,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [duration, rfc3339, rfc3339_weak]
+        target: [duration, rfc3339, rfc3339_weak, full_duration, full_timestamp, full_format]
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@nightly

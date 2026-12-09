@@ -18,11 +18,29 @@
 //! # }
 //! ```
 //!
+//! The [`duration`] and `timestamp` modules are for new code. They read more
+//! forms (ISO 8601, `1:30:00`, real UTC offsets, dates before 1970), refuse the
+//! sloppy ones, and write only as much as you ask for.
+//!
+//! ```
+//! # #[cfg(feature = "std")] {
+//! use std::time::Duration;
+//! use awhile::duration::{self, Format};
+//!
+//! assert_eq!(duration::parse("PT1H30M"), Ok(Duration::from_secs(5400)));
+//!
+//! let took = Duration::new(5_025, 600_000_000);
+//! assert_eq!(Format::new().max_units(2).display(took).to_string(), "1h 23m");
+//! # }
+//! ```
+//!
 //! # Features
 //!
 //! * `std` (default): timestamps and `Timestamp`. Without it the crate is
 //!   `no_std`, needs `alloc`, and covers durations only.
-//! * `serde`: the `awhile::serde` module for `#[serde(with = "awhile::serde")]`.
+//! * `serde`: the `awhile::serde` module for `#[serde(with = "awhile::serde")]`,
+//!   `awhile::serde::extended`, and `Serialize` and `Deserialize` for
+//!   [`Duration`] and `Timestamp`.
 //! * `mu`: format microseconds as `µs` instead of `us`.
 
 #![cfg_attr(not(feature = "std"), no_std)]
@@ -33,20 +51,22 @@
 
 extern crate alloc;
 
-mod duration;
+mod compat;
+pub mod duration;
 #[cfg(feature = "serde")]
 #[cfg_attr(docsrs, doc(cfg(feature = "serde")))]
 pub mod serde;
 #[cfg(feature = "std")]
-mod timestamp;
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub mod timestamp;
 mod wrapper;
 
-pub use crate::duration::{
+pub use crate::compat::duration::{
     format_duration, parse_duration, Error as DurationError, FormattedDuration,
 };
 #[cfg(feature = "std")]
 #[cfg_attr(docsrs, doc(cfg(feature = "std")))]
-pub use crate::timestamp::{
+pub use crate::compat::timestamp::{
     format_rfc3339, format_rfc3339_micros, format_rfc3339_millis, format_rfc3339_nanos,
     format_rfc3339_seconds, parse_rfc3339, parse_rfc3339_weak, Error as TimestampError,
     Rfc3339Timestamp,

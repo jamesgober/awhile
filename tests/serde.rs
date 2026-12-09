@@ -79,3 +79,86 @@ fn test_serde_wrapper_in_collections() {
     assert_eq!(list[1].into_inner(), None);
     assert_eq!(serde_json::to_string(&list).unwrap(), r#"["1m",null]"#);
 }
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Plain {
+    wait: awhile::Duration,
+    at: awhile::Timestamp,
+    #[serde(default)]
+    again: Option<awhile::Duration>,
+}
+
+#[test]
+fn test_serde_wrapper_types_need_no_attribute() {
+    let json = r#"{"wait":"1h 30m","at":"2018-05-11 18:28:30","again":"1s"}"#;
+    let plain: Plain = serde_json::from_str(json).unwrap();
+    assert_eq!(
+        plain.wait,
+        awhile::Duration::from(Duration::from_secs(5400))
+    );
+    assert_eq!(
+        serde_json::to_string(&plain).unwrap(),
+        r#"{"wait":"1h 30m","at":"2018-05-11T18:28:30Z","again":"1s"}"#
+    );
+    let none: Plain = serde_json::from_str(r#"{"wait":"1s","at":"2018-05-11T18:28:30Z"}"#).unwrap();
+    assert_eq!(none.again, None);
+    let error =
+        serde_json::from_str::<Plain>(r#"{"wait":"1 fortnight","at":"2018-05-11T18:28:30Z"}"#);
+    assert!(error.unwrap_err().to_string().contains("unknown time unit"));
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct Full {
+    #[serde(with = "awhile::serde::extended")]
+    every: Duration,
+    #[serde(default, with = "awhile::serde::extended::option")]
+    grace: Option<Duration>,
+    #[serde(with = "awhile::serde::extended")]
+    starts: SystemTime,
+    #[serde(default, with = "awhile::serde::extended::option")]
+    ends: Option<SystemTime>,
+}
+
+#[test]
+fn test_serde_extended_reads_more_and_writes_the_same_text() {
+    let json = r#"{"every":"PT1H30M","grace":"1 minute and 30 seconds","starts":"2018-05-11T23:58:30+05:30","ends":"1969-07-20T20:17:40Z"}"#;
+    let full: Full = serde_json::from_str(json).unwrap();
+    assert_eq!(full.every, Duration::from_secs(5400));
+    assert_eq!(full.grace, Some(Duration::from_secs(90)));
+    assert_eq!(full.starts, UNIX_EPOCH + Duration::from_secs(1_526_063_310));
+    if let Some(ends) = full.ends {
+        assert_eq!(ends, UNIX_EPOCH - Duration::new(14_182_940, 0));
+    }
+    assert_eq!(
+        serde_json::to_string(&full).unwrap(),
+        format!(
+            r#"{{"every":"1h 30m","grace":"1m 30s","starts":"2018-05-11T18:28:30Z","ends":{}}}"#,
+            if full.ends.is_some() {
+                r#""1969-07-20T20:17:40Z""#
+            } else {
+                "null"
+            }
+        )
+    );
+}
+
+#[test]
+fn test_serde_extended_is_stricter_where_the_full_parsers_are() {
+    use awhile::serde::extended;
+    assert!(
+        serde_json::from_str::<extended::Serde<SystemTime>>(r#""2018-05-11 18:28:30""#).is_err()
+    );
+    assert!(serde_json::from_str::<Serde<SystemTime>>(r#""2018-05-11 18:28:30""#).is_ok());
+    assert!(serde_json::from_str::<extended::Serde<Duration>>(r#""1 2h""#).is_err());
+    assert!(serde_json::from_str::<Serde<Duration>>(r#""1 2h""#).is_ok());
+    let error = serde_json::from_str::<extended::Serde<Duration>>(r#""PT""#).unwrap_err();
+    assert!(error.to_string().contains("expected a duration"), "{error}");
+}
+
+#[test]
+fn test_serde_extended_serializing_an_unwritable_time_is_an_error() {
+    use awhile::serde::extended;
+    let far = UNIX_EPOCH + Duration::from_secs(300_000_000_000);
+    let error = serde_json::to_string(&extended::Serde::from(far)).unwrap_err();
+    assert!(error.to_string().contains("year 9999"), "{error}");
+}

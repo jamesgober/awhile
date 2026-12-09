@@ -7,9 +7,9 @@ use core::time::Duration as StdDuration;
 #[cfg(feature = "std")]
 use std::time::SystemTime;
 
-use crate::duration::{self, format_duration, parse_duration};
+use crate::compat::duration::{self, format_duration, parse_duration};
 #[cfg(feature = "std")]
-use crate::timestamp::{self, format_rfc3339, parse_rfc3339_weak};
+use crate::compat::timestamp::{self, format_rfc3339, parse_rfc3339_weak};
 
 /// A [`core::time::Duration`] that parses with [`parse_duration`] and displays
 /// with [`format_duration`].
@@ -78,6 +78,10 @@ impl fmt::Display for Duration {
 /// A [`SystemTime`] that parses with [`parse_rfc3339_weak`] and displays with
 /// [`format_rfc3339`].
 ///
+/// A time before 1970 or after the year 9999 displays as `out-of-range`, which
+/// does not parse. Use [`timestamp::Format`](crate::timestamp::Format) when that
+/// can happen: it returns an error instead of text.
+///
 /// ```
 /// let parsed: awhile::Timestamp = "2018-02-16 00:31:37".parse().unwrap();
 /// assert_eq!(parsed.to_string(), "2018-02-16T00:31:37Z");
@@ -85,6 +89,19 @@ impl fmt::Display for Duration {
 #[cfg(feature = "std")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Timestamp(SystemTime);
+
+#[cfg(feature = "std")]
+impl Timestamp {
+    /// Wraps a [`SystemTime`]. Usable in `const` items.
+    ///
+    /// ```
+    /// const EPOCH: awhile::Timestamp = awhile::Timestamp::new(std::time::UNIX_EPOCH);
+    /// assert_eq!(EPOCH.to_string(), "1970-01-01T00:00:00Z");
+    /// ```
+    pub const fn new(value: SystemTime) -> Self {
+        Self(value)
+    }
+}
 
 #[cfg(feature = "std")]
 impl AsRef<SystemTime> for Timestamp {
