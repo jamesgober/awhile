@@ -12,6 +12,7 @@ What differs by platform, and what `awhile` does about it. Durations do not depe
 | Unix, 32-bit | the same: the seconds are held in 64 bits | the same | 1 ns |
 | Windows | 1601-01-01 | about year 30828 | 100 ns |
 | WebAssembly (`wasm32-wasi`) | far before year 0 | far after year 9999 | 1 ns |
+| Targets with no system clock in `std` (such as `wasm32-unknown-unknown`) | not tested; `SystemTime` there may start at 1970 | not tested | not tested |
 
 `awhile` never panics on a time the platform cannot hold. When a date is outside what `SystemTime` can represent, the parsers return `TimestampError::OutOfRange(0)`, and `awhile::timestamp::Format::display` does the same. So `awhile::timestamp::parse("0000-01-01T00:00:00Z")` works on Linux and is an error on Windows, which has no time before 1601. Use dates from 1601 on where the code has to run on both.
 

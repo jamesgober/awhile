@@ -19,6 +19,7 @@ fn config() -> ProptestConfig {
         cases,
         failure_persistence: None,
         max_global_rejects: 1_000_000,
+        max_local_rejects: 1_000_000,
         ..ProptestConfig::default()
     }
 }
@@ -240,7 +241,7 @@ proptest! {
     /// again gives the same text: it is already on the grid the settings set.
     #[test]
     fn test_rounded_durations_are_on_the_grid(value in any_duration(), (format, calendar, largest) in any_format()) {
-        // A duration of hundreds of billions of years, counted in nanoseconds, is
+        // A duration of more than about 570 years, counted in nanoseconds, is
         // a number too long for the parser, which reads at most 2^64.
         prop_assume!(largest >= Unit::Second || value.as_secs() < 18_000_000_000);
         let text = format.display(value).to_string();
@@ -275,6 +276,7 @@ proptest! {
                 let error = parsed.abs_diff(before);
                 prop_assert!(error * 2 <= size, "{}", text);
             }
+            _ => unreachable!("a new rounding mode needs a case here"),
         }
     }
 

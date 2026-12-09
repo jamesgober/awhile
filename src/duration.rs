@@ -152,7 +152,7 @@ impl Default for Calendar {
 /// assert_eq!(parser.parse("1y"), Ok(Duration::from_secs(365 * 86_400)));
 /// assert_eq!(parser.parse("90"), Ok(Duration::from_secs(90)));
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Parser {
     calendar: Calendar,
     bare: Option<Unit>,
@@ -217,6 +217,13 @@ impl Parser {
             Some(_) if at.is_clock() => self.clock(&mut at)?,
             Some(_) => self.spans(&mut at)?,
         };
+        // Most input fits in 64 bits of nanoseconds, where division is cheap.
+        if let Ok(small) = u64::try_from(total) {
+            return Ok(Duration::new(
+                small / 1_000_000_000,
+                (small % 1_000_000_000) as u32,
+            ));
+        }
         let secs = total / NANOS_PER_SEC;
         if secs > u128::from(u64::MAX) {
             return Err(Error::NumberOverflow);
@@ -612,6 +619,7 @@ pub enum Style {
 
 /// What to do with the part of a duration that is too small to show.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Round {
     /// Drop it.
     Down,
@@ -647,7 +655,7 @@ pub enum Round {
 /// assert_eq!(Format::new().style(Style::Iso).display(took).to_string(), "PT1H23M45.6S");
 /// assert_eq!(Format::new().style(Style::Clock).display(took).to_string(), "01:23:45.6");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Format {
     style: Style,
     calendar: Calendar,
@@ -704,6 +712,8 @@ impl Format {
     /// rounded, as [`round`](Format::round) says. The default is nanoseconds.
     ///
     /// If it is longer than the largest unit, the largest is raised to match.
+    /// The [`Clock`](Style::Clock) style always writes seconds, so for it a
+    /// unit longer than a second is read as a second.
     #[must_use]
     pub const fn smallest(mut self, unit: Unit) -> Self {
         self.smallest = unit;
@@ -747,7 +757,7 @@ impl Format {
 }
 
 /// A [`Duration`] ready to be displayed. Made by [`Format::display`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Formatted {
     format: Format,
     value: Duration,

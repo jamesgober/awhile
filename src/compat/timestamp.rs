@@ -32,6 +32,25 @@ pub enum Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    /// The same error with its offset moved back to the start of the character
+    /// it points into, so `&input[..offset]` never panics.
+    pub(crate) fn within(self, s: &str) -> Self {
+        let back = |mut at: usize| {
+            at = at.min(s.len());
+            while !s.is_char_boundary(at) {
+                at -= 1;
+            }
+            at
+        };
+        match self {
+            Error::OutOfRange(at) => Error::OutOfRange(back(at)),
+            Error::InvalidDigit(at) => Error::InvalidDigit(back(at)),
+            Error::InvalidFormat(at) => Error::InvalidFormat(back(at)),
+        }
+    }
+}
+
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (what, offset) = match self {
@@ -107,6 +126,10 @@ fn civil_from_days(days: u64) -> (u64, u64, u64) {
 /// assert!(awhile::parse_rfc3339("2018-02-14 00:28:07").is_err());
 /// ```
 pub fn parse_rfc3339(s: &str) -> Result<SystemTime, Error> {
+    strict(s).map_err(|error| error.within(s))
+}
+
+fn strict(s: &str) -> Result<SystemTime, Error> {
     let b = s.as_bytes();
     if b.len() < "2018-02-14T00:28:07Z".len() {
         return Err(Error::InvalidFormat(b.len()));
@@ -117,7 +140,7 @@ pub fn parse_rfc3339(s: &str) -> Result<SystemTime, Error> {
     if !s.ends_with('Z') && !s.ends_with("+00:00") {
         return Err(Error::InvalidFormat(b.len()));
     }
-    parse_rfc3339_weak(s)
+    weak(s)
 }
 
 /// Parses a looser form meant for people to type: `2018-02-14 00:28:07`.
@@ -134,6 +157,10 @@ pub fn parse_rfc3339(s: &str) -> Result<SystemTime, Error> {
 /// assert_eq!(weak, awhile::parse_rfc3339("2018-02-14T00:28:07Z").unwrap());
 /// ```
 pub fn parse_rfc3339_weak(s: &str) -> Result<SystemTime, Error> {
+    weak(s).map_err(|error| error.within(s))
+}
+
+fn weak(s: &str) -> Result<SystemTime, Error> {
     let b = s.as_bytes();
     if b.len() < "2018-02-14T00:28:07".len() {
         return Err(Error::InvalidFormat(b.len()));

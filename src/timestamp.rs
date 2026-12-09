@@ -145,8 +145,8 @@ fn system_time(secs: i64, nanos: u32) -> Option<SystemTime> {
 /// # Errors
 ///
 /// [`TimestampError`](crate::TimestampError), with the byte offset of the
-/// problem. A date outside 0000 to 9999 (in UTC) or one the platform's
-/// [`SystemTime`] cannot hold is [`OutOfRange`](crate::TimestampError::OutOfRange).
+/// problem. A date as written outside 0000 to 9999, or an instant the platform's
+/// [`SystemTime`] cannot hold, is [`OutOfRange`](crate::TimestampError::OutOfRange).
 ///
 /// ```
 /// use std::time::{Duration, UNIX_EPOCH};
@@ -178,6 +178,10 @@ pub fn parse(s: &str) -> Result<SystemTime, Error> {
 ///
 /// As for [`parse`].
 pub fn parse_with_offset(s: &str) -> Result<(SystemTime, Offset), Error> {
+    read(s).map_err(|error| error.within(s))
+}
+
+fn read(s: &str) -> Result<(SystemTime, Offset), Error> {
     let b = s.as_bytes();
     if b.len() < "2018-02-14T00:28:07Z".len() {
         return Err(Error::InvalidFormat(b.len()));
@@ -200,15 +204,9 @@ pub fn parse_with_offset(s: &str) -> Result<(SystemTime, Offset), Error> {
     let minute = two_digits(b, 14)?;
     let second = two_digits(b, 17)?;
 
-    for (at, ok) in [
-        (11, hour <= 23),
-        (14, minute <= 59),
-        (17, second <= 60),
-        (5, (1..=12).contains(&month)),
-    ] {
-        if !ok {
-            return Err(Error::OutOfRange(at));
-        }
+    // Left to right, so the offset is that of the first field that is wrong.
+    if !(1..=12).contains(&month) {
+        return Err(Error::OutOfRange(5));
     }
     let month_length = match month {
         2 if is_leap_year(year) => 29,
@@ -218,6 +216,11 @@ pub fn parse_with_offset(s: &str) -> Result<(SystemTime, Offset), Error> {
     };
     if day == 0 || day > month_length {
         return Err(Error::OutOfRange(8));
+    }
+    for (at, ok) in [(11, hour <= 23), (14, minute <= 59), (17, second <= 60)] {
+        if !ok {
+            return Err(Error::OutOfRange(at));
+        }
     }
 
     let mut nanos = 0u32;
@@ -266,9 +269,8 @@ pub fn parse_with_offset(s: &str) -> Result<(SystemTime, Offset), Error> {
             return Err(Error::OutOfRange(17));
         }
     }
-    if !(MIN_SECONDS..END_SECONDS).contains(&utc) {
-        return Err(Error::OutOfRange(0));
-    }
+    // The date as written is always 0000 to 9999. The instant may be a few hours
+    // outside that, which is fine where `SystemTime` can hold it.
     let time = system_time(utc, nanos).ok_or(Error::OutOfRange(0))?;
     Ok((time, offset))
 }
@@ -303,7 +305,7 @@ pub enum Precision {
 /// let format = Format::new().precision(Precision::Millis).offset(Offset::from_minutes(-480).unwrap());
 /// assert_eq!(format.display(at).unwrap().to_string(), "2018-02-13T16:28:07.133-08:00");
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Format {
     precision: Precision,
     offset: Offset,
@@ -382,7 +384,7 @@ impl Format {
 }
 
 /// A time ready to be displayed. Made by [`Format::display`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Formatted {
     /// Seconds from the epoch to the local date and time, as if it were UTC.
     local: i64,
@@ -552,10 +554,9 @@ mod tests {
             Ok(at(-1) + Duration::from_millis(500))
         );
         assert_eq!(parse("9999-12-31T23:59:59Z"), Ok(at(END_SECONDS - 1)));
-        assert_eq!(
-            parse("9999-12-31T23:59:59-00:01"),
-            Err(Error::OutOfRange(0))
-        );
+        // The date as written is what counts: this instant is in the year 10000.
+        assert_eq!(parse("9999-12-31T23:59:59-00:01"), Ok(at(END_SECONDS + 59)));
+        assert_eq!(parse("10000-01-01T00:00:00Z"), Err(Error::InvalidFormat(4)));
         assert_eq!(parse("1900-02-29T00:00:00Z"), Err(Error::OutOfRange(8)));
         assert_eq!(parse("1700-02-28T00:00:00Z"), Ok(at(-8_515_324_800)));
         if reaches_year_zero() {
@@ -568,11 +569,72 @@ mod tests {
         } else {
             assert_eq!(parse("0000-01-01T00:00:00Z"), Err(Error::OutOfRange(0)));
         }
-        // Before the range, whatever the platform.
+        // The date as written counts, so an offset can put the instant just
+        // outside 0000 to 9999.
+        if reaches_year_zero() {
+            assert_eq!(parse("0000-01-01T00:00:00+00:01"), Ok(at(MIN_SECONDS - 60)));
+        } else {
+            assert_eq!(
+                parse("0000-01-01T00:00:00+00:01"),
+                Err(Error::OutOfRange(0))
+            );
+        }
         assert_eq!(
-            parse("0000-01-01T00:00:00+00:01"),
-            Err(Error::OutOfRange(0))
+            parse("9999-12-31T23:59:59-08:00"),
+            Ok(at(END_SECONDS - 1 + 8 * 3_600))
         );
+    }
+
+    #[test]
+    fn test_what_format_writes_at_the_edges_parse_reads() {
+        // Every offset, at the last second of 9999 and just past it, and at the
+        // first of 0000 and just before it.
+        for minutes in (-1_439..=1_439).step_by(7).chain([-1_439, 1_439]) {
+            let offset = Offset::from_minutes(minutes).unwrap();
+            let format = Format::new().offset(offset);
+            for secs in [
+                END_SECONDS - 1,
+                END_SECONDS + 30,
+                MIN_SECONDS,
+                MIN_SECONDS - 30,
+            ] {
+                if let Some(time) = system_time(secs, 0) {
+                    if let Ok(text) = format.display(time) {
+                        assert_eq!(
+                            parse(&text.to_string()),
+                            Ok(time),
+                            "{text} at offset {minutes}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_error_offsets_are_left_to_right_and_on_a_boundary() {
+        assert_eq!(parse("2018-13-45T25:00:00Z"), Err(Error::OutOfRange(5)));
+        assert_eq!(parse("2018-02-45T25:00:00Z"), Err(Error::OutOfRange(8)));
+        assert_eq!(parse("2018-02-14T25:61:00Z"), Err(Error::OutOfRange(11)));
+        fn at(error: Error) -> usize {
+            match error {
+                Error::OutOfRange(at) | Error::InvalidDigit(at) | Error::InvalidFormat(at) => at,
+            }
+        }
+        for input in [
+            "２０１８-02-14T00:28:07Z",
+            "2018-02-14T00:28:07é",
+            "é018-02-14T00:28:07Z",
+        ] {
+            let offsets = [
+                at(parse(input).unwrap_err()),
+                at(crate::parse_rfc3339(input).unwrap_err()),
+                at(crate::parse_rfc3339_weak(input).unwrap_err()),
+            ];
+            for offset in offsets {
+                assert!(input.is_char_boundary(offset), "{input}: {offset}");
+            }
+        }
     }
 
     #[test]

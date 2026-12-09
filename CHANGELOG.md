@@ -32,6 +32,7 @@ for new code, and one breaking change to an error type.
 - `Serialize` and `Deserialize` for `awhile::Duration` and `awhile::Timestamp`.
 - `Timestamp::new` as a `const fn`. `FormattedDuration` and `Rfc3339Timestamp` are `Copy`, `Eq` and
   `Hash`, and `FormattedDuration` is `Ord` and `Default`.
+- A test that runs `awhile::serde` and `humantime-serde` 1.1.1 on the same input.
 - Three fuzz targets for the new modules, and `perf/`, a benchmark of this version, 0.1.0 and
   `humantime` in one binary.
 - `docs/ARCHITECTURE.md`, `docs/PLATFORM-NOTES.md` and `docs/SECURITY.md`.

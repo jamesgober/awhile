@@ -78,6 +78,10 @@ impl fmt::Display for Duration {
 /// A [`SystemTime`] that parses with [`parse_rfc3339_weak`] and displays with
 /// [`format_rfc3339`].
 ///
+/// A time before 1970 or after the year 9999 displays as `out-of-range`, which
+/// does not parse. Use [`timestamp::Format`](crate::timestamp::Format) when that
+/// can happen: it returns an error instead of text.
+///
 /// ```
 /// let parsed: awhile::Timestamp = "2018-02-16 00:31:37".parse().unwrap();
 /// assert_eq!(parsed.to_string(), "2018-02-16T00:31:37Z");

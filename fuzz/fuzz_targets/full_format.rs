@@ -41,7 +41,7 @@ fuzz_target!(|data: &[u8]| {
         .max_units(max_units)
         .round(round);
     let text = format.display(value).to_string();
-    // Hundreds of billions of years counted in nanoseconds make a number the
+    // More than about 570 years counted in nanoseconds make a number the
     // parser, which reads at most 2^64, cannot hold.
     if largest < Unit::Second && secs >= 18_000_000_000 {
         return;

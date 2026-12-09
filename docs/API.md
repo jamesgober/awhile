@@ -268,8 +268,10 @@ the smallest unit if that is a second or longer, and as `0s` otherwise. Rounding
 (`59m 40s` to the minute is `1h`) and stops at the longest `Duration`, so the text always reads
 back. Months and years are mean lengths, so a carry into them is approximate.
 
-`Clock` and `Iso` never write months or years. `Clock` ignores `largest` and `max_units`, and writes
-the sub-second part as a fraction of the seconds, with no trailing zeros.
+`Clock` and `Iso` never write months or years, and write the sub-second part as a fraction of the
+seconds, with no trailing zeros. `Clock` always writes hours, minutes and seconds, so it ignores
+`largest` and `max_units`, and a `smallest` longer than a second counts as a second. `Iso` writes days
+at most.
 
 ```rust
 use std::time::Duration;
@@ -294,7 +296,7 @@ assert_eq!(Format::new().style(Style::Clock).display(took).to_string(), "01:23:4
 pub enum Unit { Nanosecond, Microsecond, Millisecond, Second, Minute, Hour, Day, Week, Month, Year }
 #[non_exhaustive] pub enum Calendar { Mean, Days }
 #[non_exhaustive] pub enum Style { Short, Compact, Long, Clock, Iso }
-pub enum Round { Down, Nearest, Up }
+#[non_exhaustive] pub enum Round { Down, Nearest, Up }
 ```
 
 `Unit` is ordered from shortest to longest, so `Unit::Hour < Unit::Day`.
@@ -308,8 +310,9 @@ pub enum Round { Down, Nearest, Up }
 | `Iso` | `P2DT3H4M5.25S` | ISO 8601, days at most. Zero is `PT0S`. |
 
 What `Format` writes with no rounding is read back by `duration::parse` to the same value, in every
-style, when the parser has the same calendar. The one exception is a duration of hundreds of billions
-of years written in a unit shorter than a second, which is a number longer than 2^64.
+style, when the parser has the same calendar. The one exception is a number above 2^64, which the
+parser refuses: a duration longer than about 584 years written in nanoseconds
+(`largest(Unit::Nanosecond)`), 584 000 years in microseconds, or 584 million years in milliseconds.
 
 ```rust
 use std::time::Duration;
@@ -423,7 +426,7 @@ The text is `YYYY-MM-DDThh:mm:ss`, an optional fraction, and a zone.
   the zone. `-00:00` means UTC with an unknown local offset and is read as UTC.
 - `T` may also be `t` or a space.
 - The fraction has at least one digit and any number of them. Digits past nanoseconds are dropped.
-- Years are 0000 to 9999, in UTC. Dates before 1970 work where the platform's `SystemTime` can
+- Years are 0000 to 9999 as written, so `9999-12-31T23:59:59-08:00` is accepted. Dates before 1970 work where the platform's `SystemTime` can
   hold them (see [PLATFORM-NOTES.md](./PLATFORM-NOTES.md)). Otherwise the error is `OutOfRange(0)`.
 - A leap second (`:60`) is accepted only as the last second of a UTC day at the end of June or
   December, and is read as `:59`.

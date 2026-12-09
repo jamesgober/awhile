@@ -32,6 +32,7 @@ serde = { version = "1.0.185", optional = true, default-features = false, featur
 
 [dev-dependencies]
 humantime = "=2.4.0"
+humantime-serde = "=1.1.1"
 proptest = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -46,6 +47,10 @@ required-features = ["std"]
 
 [[test]]
 name = "serde"
+required-features = ["serde", "std"]
+
+[[test]]
+name = "serde_parity"
 required-features = ["serde", "std"]
 
 [[example]]
