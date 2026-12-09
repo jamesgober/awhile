@@ -265,7 +265,7 @@ since 0.1.0 is that `TimestampError` is `#[non_exhaustive]`.
 
 ## Performance
 
-Parity with `humantime`, not an improvement. The functions at the crate root ran within about 2 ns
+Parity with `humantime`, not an improvement. The functions at the crate root ran within about 3 ns
 of `humantime` on every input, and at the same speed as 0.1.0. Speed is not a reason to switch. The
 new `duration` and `timestamp` functions cost more, since they read more forms. The numbers, the
 machine and the command to rerun them are in [docs/PERFORMANCE.md](docs/PERFORMANCE.md).
